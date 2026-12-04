@@ -1,0 +1,146 @@
+/**
+ * ✎ 과목 관리 판 — 홈 카드의 ✎(내 과목만)를 누르면 뜨는 팝업, 바깥을 누르면 닫힌다 (사용자 2026-11-27).
+ *   머리줄: 과목 이름 · 🪄 마술봉 · 과목 정보 고치기 · 순서 ‹ › · 🗑 지우기 · 할 일이 있을 때만 🎙
+ *   그 아래: 수업 시간 · 가장 가까운 시험 D-day, 한 달 달력(수업일 · 할 일 · 휴강 · 시험)
+ *   날짜를 누르면 판 오른쪽(폰은 달력 아래)에 그 날 하루(DayPanel)
+ * 예전 홈 2열 과목 카드 · 관리 모드를 이 판 하나로 옮겼다. 할 일은 글 목록이 아니라 달력 칸 색으로만.
+ * 🎙는 녹음 앱을 켜는 걸 잊지 않게 하는 버튼: 수업 15분 전부터 깜빡 → "녹음 시작했어요" → 끝나면 "전사본 넣기 N".
+ */
+import { useState } from 'react';
+import { ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-react';
+import type { HomeScreenProps } from '../../app/contracts';
+import { dday, isoDate, liveSession, nextExam, pendingTranscripts, sessionTodo, sessionsBetween, termRange } from '../../core';
+import { useData, useRefreshSubject } from '../../data/DataProvider';
+import type { IsoDate, SubjectSnapshot } from '../../types/schema';
+import { Modal, useToast } from '../../ui';
+import { DayPanel } from './DayPanel';
+import { SubjectForm } from './SubjectForm';
+import { DAYS, scheduleText } from './labels';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** 한 달 달력: 수업일(테두리) · 녹음본 들어옴(초록) · 끝났는데 녹음본 없음(노랑) · 휴강(취소선) · 시험(빨강 + D-day)
+ *  녹음본 색은 넣을 수 있는 사람(관리 모드)에게만. 열람자·공부 모드에선 할 수 없는 일이라 수업일·시험·휴강만 */
+function MonthCalendar({ snap, now, selected, onDay, canEdit }: { snap: SubjectSnapshot; now: Date; selected?: IsoDate; onDay: (date: IsoDate) => void; canEdit: boolean }) {
+  // 처음엔 이번 달, 학기 밖이면 학기 첫 달
+  const { start, end } = termRange(snap.subject);
+  const today = isoDate(now);
+  const first = today < start || today > end ? start : today;
+  const [ym, setYm] = useState(() => ({ y: Number(first.slice(0, 4)), m: Number(first.slice(5, 7)) }));
+  const monthStart = new Date(ym.y, ym.m - 1, 1);
+  const days = new Date(ym.y, ym.m, 0).getDate();
+  const from = `${ym.y}-${pad(ym.m)}-01`;
+  const to = `${ym.y}-${pad(ym.m)}-${pad(days)}`;
+  const sessions = sessionsBetween(snap.subject, snap.classEvents, from, to);
+  const examOn = new Map(snap.exams.filter((e) => e.date).map((e) => [isoDate(new Date(e.date!)), e]));
+  const move = (d: number) => setYm(({ y, m }) => { const x = new Date(y, m - 1 + d, 1); return { y: x.getFullYear(), m: x.getMonth() + 1 }; });
+
+  const cells: (IsoDate | null)[] = [...Array(monthStart.getDay()).fill(null), ...Array.from({ length: days }, (_, i) => `${ym.y}-${pad(ym.m)}-${pad(i + 1)}`)];
+  return (
+    <div className="cal" aria-label={`${snap.subject.name} ${ym.m}월 달력`}>
+      <div className="cal-head">
+        <button onClick={() => move(-1)} aria-label="지난달"><ChevronLeft size={14} aria-hidden /></button>
+        <span>{ym.y === now.getFullYear() ? '' : `${ym.y}년 `}{ym.m}월</span>
+        <button onClick={() => move(1)} aria-label="다음 달"><ChevronRight size={14} aria-hidden /></button>
+      </div>
+      <div className="cal-grid">
+        {DAYS.map((d) => <span key={d} className="cal-dow">{d}</span>)}
+        {cells.map((date, i) => {
+          if (!date) return <span key={`b${i}`} />;
+          const list = sessions.filter((x) => x.date === date);
+          const live = list.filter((x) => !x.cancelled);
+          const todo = canEdit && live.some((x) => sessionTodo(snap, x, now));
+          // 그날 수업 기록에 전사본(녹음본)이 들어와 있으면 초록
+          const got = canEdit && live.length > 0 && snap.lectures.some((l) => l.date === date && l.transcriptText.trim());
+          const off = list.length > 0 && !live.length;
+          const exam = examOn.get(date);
+          const dd = exam ? dday(exam, now) : null;
+          const cls = ['cal-day', live.length ? 'cls' : '', todo ? 'todo' : '', got ? 'got' : '', off ? 'off' : '', exam ? 'exam' : '', date === today ? 'today' : '', date === selected ? 'sel' : ''].join(' ');
+          const label = [`${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일`, live.length && '수업', got && '녹음본 들어옴', todo && '녹음본 아직 없음', off && '휴강', exam && `${exam.name} 시험${dd !== null && dd >= 0 ? ` D-${dd}` : ''}`].filter(Boolean).join(', ');
+          return (
+            <button key={date} className={cls} onClick={() => onDay(date)} aria-label={label} title={label}>
+              <span>{Number(date.slice(8))}</span>
+              {exam && <em>{exam.name}{dd !== null && dd >= 0 ? <><br />D-{dd}</> : null}</em>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** 🎙 녹음 알림 버튼: 할 일이 있을 때만 보인다 */
+function RecordButton({ snap, now, onDay }: { snap: SubjectSnapshot; now: Date; onDay: (date: IsoDate) => void }) {
+  const port = useData();
+  const refresh = useRefreshSubject();
+  const toast = useToast();
+  const live = liveSession(snap, now);
+  const todo = live ? sessionTodo(snap, live, now) : null;
+  const pending = pendingTranscripts(snap, now);
+
+  async function started() {
+    const date = isoDate(now);
+    const prev = snap.lectures.find((l) => l.date === date);
+    try {
+      await port.saveLectureSession({ id: prev?.id, subjectId: snap.subject.id, date, liveScratchpad: prev?.liveScratchpad ?? '', transcriptText: prev?.transcriptText ?? '', recording: 'started' });
+      await refresh(snap.subject.id);
+      toast('녹음 중으로 표시했어요. 수업이 끝나면 전사본을 넣어 주세요.');
+    } catch { toast('저장하지 못했어요.', 'error'); }
+  }
+
+  if (live && todo === 'start-recording') return <button className="rec-btn blink" onClick={() => void started()} title="녹음 앱을 켰으면 눌러 주세요">🎙 녹음 시작했어요</button>;
+  if (live && todo === 'recording') return <button className="rec-btn on" onClick={() => onDay(live.date)} title="오늘 수업">● 녹음 중</button>;
+  if (pending.length) return <button className="rec-btn wait" onClick={() => onDay(pending[pending.length - 1]!.date)} title={pending.map((x) => x.date).join(', ')}>🎙 전사본 넣기 {pending.length}</button>;
+  return null;
+}
+
+export function SubjectCard({ snap, now, onClose, onMagic, onMove, canPrev, canNext, onDelete }: {
+  snap: SubjectSnapshot; now: Date; onClose: () => void;
+  /** 🪄 마술봉 */
+  onMagic: HomeScreenProps['onMagic'];
+  /** 순서 ‹ ›: 내 과목끼리 한 칸 앞(-1) · 뒤(1) */
+  onMove: (dir: -1 | 1) => void; canPrev: boolean; canNext: boolean;
+  /** 🗑 — 묻는 창은 홈이 띄운다 */
+  onDelete: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [day, setDay] = useState<IsoDate | null>(null);
+  const subjectId = snap.subject.id;
+  const name = snap.subject.name;
+  const exam = nextExam(snap.exams, now);
+  const dd = exam ? dday(exam, now) : null;
+  const openDay = (date: IsoDate) => setDay((d) => (d === date ? null : date));
+
+  const actions = (
+    <div className="mg-head">
+      <button className="mg-edit" onClick={() => onMagic(subjectId)} aria-label="🪄 마술봉" title="🪄 마술봉 — 자료를 넣고 AI로 채우기"><span aria-hidden>🪄</span></button>
+      <button className="mg-edit" onClick={() => setEditing(true)} aria-label="과목 정보 고치기" title="과목 정보 고치기"><Pencil size={15} aria-hidden /></button>
+      <span className="mg-order">
+        <button className="mg-edit" disabled={!canPrev} onClick={() => onMove(-1)} aria-label="순서 앞으로" title="순서 앞으로"><ChevronLeft size={16} aria-hidden /></button>
+        <button className="mg-edit" disabled={!canNext} onClick={() => onMove(1)} aria-label="순서 뒤로" title="순서 뒤로"><ChevronRight size={16} aria-hidden /></button>
+      </span>
+      <button className="mg-edit mg-del" onClick={onDelete} aria-label={`${name} 지우기`} title="과목 지우기"><Trash2 size={15} aria-hidden /></button>
+      {/* 그 날 하루가 열려 있으면 거기에 같은 버튼이 있다 */}
+      {!day && <RecordButton snap={snap} now={now} onDay={openDay} />}
+    </div>
+  );
+
+  // 과목 정보 고치기 창은 판 밖(형제)에 둔다 — 안에 두면 그 창을 닫을 때 판도 같이 닫힌다(dialog close가 위로 전해짐)
+  return (
+    <>
+      <Modal open title={name} onClose={onClose} aside={actions}>
+        <div className={`mg-panel ${day ? 'with-day' : ''}`}>
+          <div className="mg-main">
+            <p className="mg-line">
+              {scheduleText(snap.subject.schedule) || '수업 시간 없음'}
+              {exam && <> · <b className="mg-dday">{exam.name} {dd === null ? '날짜 미정' : dd === 0 ? 'D-DAY' : `D-${dd}`}</b></>}
+            </p>
+            <MonthCalendar snap={snap} now={now} selected={day ?? undefined} onDay={openDay} canEdit />
+          </div>
+          {day && <DayPanel key={day} snap={snap} date={day} now={now} onClose={() => setDay(null)} />}
+        </div>
+      </Modal>
+      {editing && <SubjectForm snap={snap} onClose={() => setEditing(false)} />}
+    </>
+  );
+}

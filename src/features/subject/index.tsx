@@ -1,0 +1,589 @@
+/** 과목 화면: 탐색과 설정은 왼쪽 줄, 공부 도구는 현재 보기의 오른쪽 아래에 둔다. */
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ArrowLeft, Headphones, Home, ListFilter, X } from 'lucide-react';
+import type { QuizFilter, SubjectScreenProps } from '../../app/contracts';
+import { ancestorsOf, buildTree, computeMastery, currentExam, editedIds, findNode, examScopeTree, unitsInScope, withExamQuizzes, withTextEdits } from '../../core';
+import { useAssetUrls, useData, useSubjectSnapshot, useTextEdits } from '../../data/DataProvider';
+import { isPetVoice, type Id, type PetVoice, type QuizFormat, type TreeNode } from '../../types/schema';
+import { Button, MathContext, TreeCheck } from '../../ui';
+import { FocusSkeleton, MagicSkeleton, SubjectSkeleton } from './SubjectSkeleton';
+import { Workbook } from './quiz/Workbook';
+import { WorkbookFilter } from './quiz/WorkbookFilter';
+import { EMPTY_PICK, toWorkbookPick, WORKBOOK_FORMATS, WORKBOOK_RESULTS, workbookViewOf, type WorkbookPick, type WorkbookResult } from './quiz/workbookOrder';
+import { MyQuizMaker } from './quiz/MyQuizMaker';
+import { buildQuizBooks } from './quiz/books';
+import { unitsWithContent } from './notes/content';
+import { Reading, type ScrollCommand } from './notes/Reading';
+import { allowScroll } from './notes/scrollKeeper';
+import { Toc } from './notes/Toc';
+import { SUBJECT_TOUR_KEY, SubjectTour } from './Tour';
+import { tourSeen } from '../../ui/Tour';
+import { useUploads } from './magic/uploads';
+import { SubjectViewContext, loadShowNotes, loadShowSources, loadTextScale, loadVoice, saveShowNotes, saveShowSources, saveTextScale, saveVoice } from './notes/view';
+import { SettingsButton, SettingsPanel } from './notes/PetMenu';
+import { getBgm, setBgm, setSoundSet } from './sound/audio';
+import { FocusRailButton, Rail } from './Rail';
+import { Cello } from './cello/Cello';
+import { loadCelloColor, saveCelloColor, type CelloColor } from './cello/celloFilm';
+import './subject.css';
+import './phone.css';
+
+// 집중모드는 켤 때만 받는다 (전용 데이터까지 첫 화면에 넣지 않게)
+const FocusMode = lazy(() => import('./focus/FocusMode'));
+
+/** 개념 옆 칸: 없음 / 내 문제 만들기(문제집 줄의 ＋). 문제는 문제집 카드에서 바로 푼다 */
+type Side = { kind: 'none' } | { kind: 'make'; format: QuizFormat | null; scopeIds: Id[] };
+const NONE: Side = { kind: 'none' };
+type RailPanel = 'toc' | 'filter' | 'settings' | null;
+/** 홈 바로가기의 묶음 → 📒 상태 (auto · all은 기억한 값, 없으면 전체) */
+const NOTE_FROM_TARGET: Record<QuizFilter, readonly WorkbookResult[] | null> = {
+  auto: null, unsolved: ['unsolved'], wrong: ['wrong'], bookmarked: ['bookmarked'], all: null,
+};
+/** 📒 필터에서 고른 값 — 계정에 없을 때(mock · 로그인 전) 쓰는 이 브라우저 기억 */
+const pickKey = (subjectId: Id) => `wingwing.workbookPick.${subjectId}`;
+function loadLocalPick(subjectId: Id): WorkbookPick | null {
+  try { return toWorkbookPick(JSON.parse(localStorage.getItem(pickKey(subjectId)) ?? 'null')); } catch { return null; }
+}
+function saveLocalPick(subjectId: Id, pick: WorkbookPick) {
+  try { localStorage.setItem(pickKey(subjectId), JSON.stringify(pick)); } catch { /* 기억 못 해도 지금 고른 값은 그대로 */ }
+}
+
+// 마지막으로 읽던 단원 — 이 브라우저에만 기억 (없거나 막혀 있으면 전체 범위 맨 앞)
+/** 목차 판은 고른 줄이 없다 — 지금 보는 단원 막대만 (☰는 옮겨 가기만) */
+const NO_IDS = new Set<Id>();
+
+const lastUnitKey = (subjectId: Id) => `wingwing.lastUnit.${subjectId}`;
+function loadLastUnit(subjectId: Id): Id | null {
+  try { return localStorage.getItem(lastUnitKey(subjectId)); } catch { return null; }
+}
+function saveLastUnit(subjectId: Id, unitId: Id) {
+  try { localStorage.setItem(lastUnitKey(subjectId), unitId); } catch { /* 저장 못 해도 읽기는 그대로 */ }
+}
+/** 범위 이름: 과목 전체면 과목 이름, 여러 곳이면 "첫 곳 외 n곳" */
+function scopeName(tree: TreeNode[], ids: Id[], subjectName: string) {
+  const first = ids[0] ? findNode(tree, ids[0])?.label : undefined;
+  if (!first || tree.every((n) => ids.includes(n.id))) return subjectName;
+  return ids.length > 1 ? `${first} 외 ${ids.length - 1}곳` : first;
+}
+/** 개념 칸 (스크롤되는 2열) */
+const conceptPane = () => document.querySelector<HTMLElement>('.subject-grid > main.col-2');
+
+export function SubjectScreen({ target, onHome, canEdit: editMode = true, userId, onMagic: onMagicProp, prefs, onPrefs, account }: SubjectScreenProps) {
+  // 🐾 펫쌤 켜기(⚙️) = 설명 보이기 + 🎧 듣기. 기본은 꺼 두고(필기만, 단권화) 켜면 고른 쌤(기본 딱쌤)
+  // 설정은 계정에 저장(onPrefs) — 어느 기기로 들어와도 같다. 계정 값이 없으면 이 브라우저에 기억한 값
+  const [showNotes, setShowNotes] = useState(() => prefs?.showNotes ?? loadShowNotes());
+  const [voice, setVoice] = useState<PetVoice>(() => (isPetVoice(prefs?.voice) ? prefs.voice : loadVoice()));
+  const pickNotes = (on: boolean) => { saveShowNotes(on); setShowNotes(on); onPrefs?.({ showNotes: on }); };
+  const pickVoice = (v: typeof voice) => { saveVoice(v); setVoice(v); onPrefs?.({ voice: v }); };
+  // 출처 쪽(교재 12쪽): 기본은 꺼 둔다 — 본문을 깔끔하게, 필요한 사람만 ⚙️에서 켠다
+  const [showSources, setShowSources] = useState(() => prefs?.showSources ?? loadShowSources());
+  // 글씨 크기: 기기마다 (폰은 크게, 노트북은 보통처럼)
+  const [textScale, setTextScale] = useState(loadTextScale);
+  const pickScale = (v: number) => { saveTextScale(v); setTextScale(v); };
+  // 집중모드: 개념 · 문제집과 따로 — 켜면 내용 칸 전체를 덮고, 끄면 보던 화면 그대로 (사용자 2026-12-03)
+  const [focus, setFocus] = useState(false);
+  const [focusUnitId, setFocusUnitId] = useState<Id | null>(null);
+  const [focusCmd, setFocusCmd] = useState<{ id: Id | null; nonce: number }>({ id: null, nonce: 0 });
+  const [cello, setCello] = useState(false);
+  const [celloColor, setCelloColor] = useState(() => loadCelloColor(target.subjectId));
+  const endCello = () => setCello(false);
+  const pickCelloColor = (color: CelloColor) => { saveCelloColor(target.subjectId, color); setCelloColor(color); };
+  const pickSources = (on: boolean) => { saveShowSources(on); setShowSources(on); onPrefs?.({ showSources: on }); };
+  const { data: officialSnap, isError, refetch } = useSubjectSnapshot(target.subjectId);
+  // ✏️는 누구 과목이든 내 화면 글만 고친다 — 그 글을 공식 위에 덮어 본다 (2026-12-02, 주인도 같다)
+  const { edits, save: saveEdit, revert: revertEdit } = useTextEdits(target.subjectId);
+  const rawSnap = useMemo(() => officialSnap && withTextEdits(officialSnap, edits), [officialSnap, edits]);
+  const mine = useMemo(() => ({
+    edited: editedIds(edits), save: saveEdit, revert: revertEdit,
+    officialText: (id: string) => officialSnap?.revisions[id]?.markdown ?? officialSnap?.nodes.find((n) => n.id === id)?.label ?? '',
+  }), [edits, saveEdit, revertEdit, officialSnap]);
+  const exams = rawSnap?.exams;
+  const nodes = rawSnap?.nodes;
+  const tree = useMemo(() => nodes ? buildTree(nodes) : [], [nodes]);
+  const exam = exams ? currentExam(exams) : undefined;
+  const examScope = exam?.scopeNodeIds;
+  // 개념 · 문제집 · 목차 · 문제 만들기 · 셀로판지 모두 시험 범위로 고른 가지만 (고른 게 없으면 전체) — 사용자 2026-12-01
+  const scopeTree = useMemo(() => examScopeTree(tree, examScope), [tree, examScope]);
+  const scopeUnitIds = useMemo(() => new Set(unitsInScope(scopeTree).map((unit) => unit.id)), [scopeTree]);
+  const snap = useMemo(() => rawSnap && withExamQuizzes(rawSnap, scopeUnitIds), [rawSnap, scopeUnitIds]);
+  const urls = useAssetUrls(target.subjectId);
+  // 관리 화면 🪄에서 넣은 파일 처리가 아직 돌고 있으면 1열 아래에 진행 상황을 보여 준다
+  const uploads = useUploads(target.subjectId).filter((j) => j.status === 'waiting' || j.status === 'reading' || j.status === 'saving');
+  // 문제집의 목차 이동은 개념의 스크롤 위치와 따로 기억한다.
+  // 📒 필터: 계정(과목마다) → 이 브라우저 → 처음엔 셋 다 비어 있음 (사용자 2026-11-30)
+  const remembered = (): WorkbookPick => toWorkbookPick(prefs?.workbook?.[target.subjectId]) ?? loadLocalPick(target.subjectId) ?? EMPTY_PICK;
+  // 홈 바로가기로 오면 상태만 그 값으로, 비어 있는 문제집 · 유형은 전체로 채워 바로 보이게 한다
+  // (문제집 id는 과목을 불러온 뒤에 알 수 있어 그릴 때 채운다 — 필터에서 한 번 고르면 그만둔다)
+  const [fillBooks, setFillBooks] = useState(() => !!(target.view === 'notes' || target.quiz || target.challenge));
+  const [notesRaw, setNotes] = useState<WorkbookPick | null>(() => {
+    if (!(target.view === 'notes' || target.quiz || target.challenge)) return null;
+    const base = remembered();
+    const results = NOTE_FROM_TARGET[target.quiz ?? 'auto'];
+    if (!results && base.books.length && base.formats.length && base.results.length) return base;
+    return { books: base.books, formats: base.formats.length ? base.formats : [...WORKBOOK_FORMATS], results: results ?? (base.results.length ? base.results : [...WORKBOOK_RESULTS]) };
+  });
+  // 개념 · 문제집 버튼은 따로 켜고 끈다 — 둘 다 켜면 양옆(폰은 위아래). 홈 바로가기로 문제집에 오면 문제집만 (사용자 2026-12-02)
+  const [conceptOn, setConceptOn] = useState(() => !notesRaw);
+  // 왼쪽 줄에서 여는 판(☰ 목차 · 필터 · ⚙ 설정)은 한 번에 하나만 — 열린 버튼은 ×로 바뀐다 (사용자 2026-12-01)
+  const [panel, setPanel] = useState<RailPanel>(null);
+  const tocOpen = panel === 'toc';
+  const filterOpen = panel === 'filter';
+  const settingsOpen = panel === 'settings';
+  const togglePanel = (which: Exclude<RailPanel, null>) => setPanel((open) => (open === which ? null : which));
+  const closePanel = (which: Exclude<RailPanel, null>) => setPanel((open) => (open === which ? null : open));
+  // 고를 때마다 저장하지 않고 잠깐 멈추면 한 번 (버튼을 여러 번 눌러도 요청은 하나)
+  const pickSave = useRef<{ timer: number; run: () => void } | null>(null);
+  const flushPick = useCallback(() => {
+    const pending = pickSave.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pickSave.current = null;
+    pending.run();
+  }, []);
+  useEffect(() => flushPick, [flushPick]);
+  const [workbookScroll, setWorkbookScroll] = useState<ScrollCommand>(() => ({ unitId: target.nodeId ?? null, nonce: 0 }));
+  const [workbookUnitId, setWorkbookUnitId] = useState<Id | null>(null);
+  const workbookPane = useRef<HTMLElement | null>(null);
+  // 펜툴이 문제집 글에도 칠하려면 칸 자체가 필요하다 (ref는 바뀌어도 다시 그리지 않으니 state로도 둔다)
+  const [workbookEl, setWorkbookEl] = useState<HTMLElement | null>(null);
+  const setWorkbookPane = useCallback((el: HTMLElement | null) => { workbookPane.current = el; setWorkbookEl(el); }, []);
+  const workbookSpot = useRef<{ top: number; focus: HTMLElement | null } | null>(null);
+  const [workbookReview, setWorkbookReview] = useState<{ blockId?: Id } | null>(null);
+  // 개념은 늘 과목 전체. 들어오면 골라 온 곳(없으면 마지막으로 읽던 단원)으로 스크롤한다
+  const [scrollCmd, setScrollCmd] = useState<ScrollCommand>(() => ({
+    unitId: target.nodeId ?? loadLastUnit(target.subjectId), nonce: 0,
+  }));
+  const jumpTo = (command: Omit<ScrollCommand, 'nonce'>) =>
+    setScrollCmd((previous) => ({ ...command, nonce: previous.nonce + 1 }));
+  const [activeUnitId, setActiveUnitId] = useState<Id | null>(() => target.nodeId ?? loadLastUnit(target.subjectId));
+  const [side, setSide] = useState<Side>(NONE);
+  const port = useData();
+  const [me, setMe] = useState<Id | null>(userId ?? null);
+  useEffect(() => {
+    let active = true;
+    void port.currentUserId().then((id) => { if (active) setMe(id); }).catch(() => { if (active) setMe(null); });
+    return () => { active = false; };
+  }, [port]);
+  const [phone, setPhone] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)');
+    const update = () => setPhone(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  // 폰 펜 말풍선 — 펜 버튼으로만 여닫는다(칠하는 중이라 바깥 누르기로는 안 접힘). 목차 · 설정에 가려져도 열림 상태는 그대로
+  const [penOpen, setPenOpen] = useState(false);
+  // 듣기와 재생 조작은 같은 자리에서 바뀐다.
+  const [listenHost, setListenHost] = useState<HTMLElement | null>(null);
+  const [penHost, setPenHost] = useState<HTMLElement | null>(null);
+  // 개념 칸 — 셀로판지 판이 누르기를 받는 곳
+  const [conceptEl, setConceptEl] = useState<HTMLElement | null>(null);
+  const [listenStop, setListenStop] = useState(0);
+  const stopListen = () => setListenStop((n) => n + 1);
+  // ⚙️ 안 ✨ 새 기능을 누르면 설정을 닫는다 (WhatsNew가 보내는 신호)
+  // 과목에 들어오면 읽기 곡, 떠나면 끈다. 풀이 화면이 같이 열리면 그쪽 곡이 먼저 정해지니 덮지 않는다
+  useEffect(() => { if (!getBgm()) setBgm('read'); return () => setBgm(null); }, []);
+  // 소리 세트는 펫쌤을 따라간다 (끄면 기본 세트 — 잔잔한 피아노)
+  useEffect(() => { setSoundSet(showNotes ? voice : 'base'); }, [showNotes, voice]);
+  useEffect(() => {
+    const shut = () => setPanel((open) => (open === 'settings' ? null : open));
+    window.addEventListener('wingwing:close-settings', shut);
+    return () => window.removeEventListener('wingwing:close-settings', shut);
+  }, []);
+  // 열린 판은 Esc · 바깥(허공) 누르기로 닫는다. 판 안의 팝업(dialog)이 열려 있으면 그 팝업이 먼저.
+  // 왼쪽 줄의 판 버튼은 스스로 여닫으니 빼 둔다 — 넣으면 바깥 누르기로 닫힌 뒤 클릭이 다시 연다
+  const panelOpen = panel !== null;
+  useEffect(() => {
+    if (!panelOpen) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setPanel(null); };
+    const outside = (e: PointerEvent) => {
+      // 안내 · 팝업(dialog, role=dialog) 안을 누른 것도 바깥이 아니다 — 사용법 안내를 넘기다 판이 닫히지 않게
+      if (e.target instanceof Element && !e.target.closest('.toc-open, .set-float, .wbf-pop, .rail-panel-btn, .rail-pen, .fm-toc-btn, dialog, [role="dialog"]')) setPanel(null);
+    };
+    window.addEventListener('keydown', esc);
+    document.addEventListener('pointerdown', outside, true);
+    return () => { window.removeEventListener('keydown', esc); document.removeEventListener('pointerdown', outside, true); };
+  }, [panelOpen]);
+  // 셀로판지 판: Esc = 나가기 (떠 있는 판 · 설정 · 팝업 · 글쓰기 칸이 먼저 받는다)
+  const celloOpen = !!cello;
+  useEffect(() => {
+    if (!celloOpen || panelOpen) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('dialog[open]') || (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]'))) return;
+      setCello(false);
+    };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [celloOpen, panelOpen]);
+  // ☰ 판을 열면 지금 보는 단원 줄에 초점 — 키보드로 바로 옮겨 간다
+  useEffect(() => {
+    if (!tocOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const current = document.querySelector<HTMLElement>('.toc-row.on .toc-label:not(:disabled)');
+      const top = document.querySelector<HTMLElement>('.toc-all:not(:disabled)');
+      (current ?? top)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [tocOpen]);
+  // 문제집을 닫으면 열기 전에 읽던 개념 자리로 (사용자 2026-11-27, F7). 열 때 개념 칸의 스크롤을 적어 둔다(notesSpot)
+  const notesSpot = useRef<number | null>(null);
+  const split = side.kind === 'make';
+  // 되돌리기는 그린 뒤에 한다 — 개념(Reading)이 목차에서 고른 곳으로 스스로 옮겨 간 다음에 덮어써야 한다
+  const pendingTop = useRef<number | null>(null);
+  useEffect(() => {
+    const top = pendingTop.current;
+    if (top === null) return;
+    pendingTop.current = null;
+    requestAnimationFrame(() => { const pane = conceptPane(); if (pane) { allowScroll(); pane.scrollTop = top; } });
+  });
+  const { blocks, revisions } = rawSnap ?? {};
+  const readUnits = useMemo(() => blocks && revisions
+    ? unitsWithContent(unitsInScope(scopeTree), blocks, revisions, voice)
+    : [], [scopeTree, blocks, revisions, voice]);
+  const mastery = useMemo(() => (snap ? computeMastery(scopeTree, snap.quizzes, snap.attempts) : new Map()), [snap, scopeTree]);
+  const books = useMemo(() => buildQuizBooks(rawSnap?.quizzes ?? [], rawSnap?.authors), [rawSnap?.quizzes, rawSnap?.authors]);
+  const notes = notesRaw && fillBooks && !notesRaw.books.length && books.labels.size ? { ...notesRaw, books: [...books.labels.keys()] } : notesRaw;
+  // 처음 들어오면 한 번 사용법 안내 (내용이 있는 과목에서만)
+  const [touring, setTouring] = useState(() => !tourSeen(SUBJECT_TOUR_KEY));
+  const onActiveUnit = useCallback((id: Id) => { setActiveUnitId(id); saveLastUnit(target.subjectId, id); }, [target.subjectId]);
+  // 양옆(폰은 위아래): 개념 · 문제집 둘 다 켬. 🔍로 개념을 보러 가는 것(workbookReview)은 문제집만 볼 때만
+  const dual = !!notes && conceptOn;
+  // 양옆에서 🔍로 본 블록 (옆 개념 칸에 표시)
+  const [lookBlockId, setLookBlockId] = useState<Id | null>(null);
+  // 접속 상태: 관리 화면에 "지금 ○○ · 단원 · 개념/문제 보는 중"
+  const viewingWorkbook = !!notes && !workbookReview;
+  const locationUnitId = viewingWorkbook ? workbookUnitId : activeUnitId;
+  const presenceUnit = snap?.nodes.find((n) => n.id === locationUnitId)?.label;
+  const presenceView = focus ? '집중모드' : viewingWorkbook ? '문제집' : '개념';
+  useEffect(() => {
+    if (snap) port.reportPresence({ subjectId: snap.subject.id, subjectName: snap.subject.name, nodeLabel: presenceUnit, view: presenceView });
+  }, [port, snap, presenceUnit, presenceView]);
+
+  if (isError) return <div className="subject-msg">과목을 불러오지 못했어요. <Button size="small" onClick={() => void refetch()}>다시 시도</Button></div>;
+  if (!snap) return <SubjectSkeleton />;
+  // 고치기·🪄는 이 과목 주인만 — 남이 공개한 과목은 개발자 모드여도 읽기만 (서버도 404)
+  const canEdit = editMode && (!userId || snap.subject.ownerId === userId);
+  const onMagic = canEdit ? onMagicProp : undefined;
+
+  // 이 과목에 설명이 있는 쌤 (⚙에서 "아직 없어요" 표시). 고른 쌤 설명이 없는 자리는 목소리 없는 설명으로 채운다
+  const voicesHere = new Set(snap.blocks.map((b) => b.note?.voice).filter(isPetVoice));
+  const activeUnit = readUnits.find(({ node }) => node.id === activeUnitId)?.node ?? readUnits[0]?.node;
+  const viewChapterId = activeUnit ? ancestorsOf(snap.nodes, activeUnit.id)[0]?.id ?? activeUnit.id : null;
+  const nodeIds = new Set<Id>();
+  const addScopeNodes = (nodes: TreeNode[]) => nodes.forEach((node) => { nodeIds.add(node.id); addScopeNodes(node.children); });
+  addScopeNodes(scopeTree);
+  const scopeOr = (ids: Id[] | undefined | null) => {
+    const kept = ids?.filter((id) => nodeIds.has(id)) ?? [];
+    return kept.length ? kept : viewChapterId && nodeIds.has(viewChapterId) ? [viewChapterId] : scopeTree.map((n) => n.id);
+  };
+  // 목차: 문제집을 보는 중이면 문제집 안에서, 아니면 개념에서 그 자리로 옮긴다.
+  function jump(id: Id | null) {
+    if (phone || viewingWorkbook) closePanel('toc');
+    if (focus) { closePanel('toc'); setFocusCmd((previous) => ({ id, nonce: previous.nonce + 1 })); return; }
+    // 양옆이면 두 칸 다 그 단원으로 (사용자 2026-12-02)
+    if (dual && side.kind === 'none') {
+      setWorkbookScroll((previous) => ({ unitId: id, align: 'start', nonce: previous.nonce + 1 }));
+      jumpTo({ unitId: id });
+      return;
+    }
+    if (viewingWorkbook) {
+      if (side.kind === 'make') setSide(NONE);
+      setWorkbookScroll((previous) => ({ unitId: id, align: 'start', nonce: previous.nonce + 1 }));
+      return;
+    }
+    if (workbookReview) setWorkbookReview({});
+    jumpTo({ unitId: id });
+  }
+  // 만들기를 묻지 않고 바로 닫는다
+  const leave = () => setSide(NONE);
+  // 문제집을 닫으면 문제집을 열기 전에 보던 개념 자리로
+  const exitNotes = () => {
+    if (!notes) return;
+    // 양옆이었으면 개념은 보던 자리 그대로 — 가려져 있었을 때만 열기 전 자리로
+    if (!dual) pendingTop.current = notesSpot.current;
+    notesSpot.current = null; setConceptOn(true); setLookBlockId(null);
+    workbookSpot.current = null;
+    setNotes(null); setWorkbookReview(null); closePanel('filter'); leave();
+  };
+  const reviewWorkbookConcept = (unitId: Id, blockId: Id) => {
+    // 양옆: 문제집은 그대로 두고 옆 개념 칸만 그 자리로 (사용자 2026-12-02)
+    if (dual && side.kind === 'none') { setLookBlockId(blockId); jumpTo({ unitId, blockId, align: 'center' }); return; }
+    const pane = workbookPane.current;
+    const focus = document.activeElement;
+    if (pane) workbookSpot.current = { top: pane.scrollTop, focus: focus instanceof HTMLElement && pane.contains(focus) ? focus : null };
+    setWorkbookReview({ blockId });
+    jumpTo({ unitId, blockId, align: 'center' });
+  };
+  const backToWorkbook = () => {
+    const spot = workbookSpot.current;
+    workbookSpot.current = null;
+    setWorkbookReview(null);
+    if (spot) requestAnimationFrame(() => {
+      const pane = workbookPane.current;
+      if (!pane) return;
+      allowScroll();
+      pane.scrollTop = spot.top;
+      spot.focus?.focus({ preventScroll: true });
+    });
+  };
+  const making = side.kind === 'make';
+  // 내 문제 만들기는 개념(또는 문제집)과 반반, 아니면 넓게
+  const mode = making ? 'quiz-open' : 'read';
+  // 문제집을 보는 중 (🔍로 개념을 보러 가면 문제집은 밑에 감춰 둔다 — 돌아오면 그 자리 그대로)
+  const notesList = viewingWorkbook;
+  // 양옆 배치는 내 문제 만들기가 열려 있지 않을 때만 (만들기는 문제집 | 만들기 반반)
+  const twoUp = dual && !making;
+  // 개념 칸이 보이는가: 개념만 · 양옆 · 문제집에서 🔍로 보러 감
+  const conceptShown = !notes || twoUp || !!workbookReview;
+  const lookId = workbookReview?.blockId ?? (twoUp ? lookBlockId : null);
+  const shownBlockIds = lookId ? [lookId] : undefined;
+  const celloOn = cello && !focus && !split && (!notes || twoUp);
+  const blankUnits = celloOn ? scopeUnitIds : undefined;
+
+  const reading = !split && !focus && (!notes || twoUp) && tree.length > 0;
+  // 폰 ⚙ 설정은 목차 판 맨 위 줄(⌂ · ⚙)을 남긴 채 그 아래를 덮는다 — 그래서 설정 중에도 목차 판은 떠 있다
+  const tocShown = tocOpen || (phone && settingsOpen);
+  // 폰은 목차 · 설정이 내용 칸을 덮으니 펜툴 · 떠 있는 버튼을 모두 감춘다
+  const toolsShown = !split && !focus && (!phone || !tocShown);
+  // 펜툴은 개념과 📒 문제집 어디서나 (2026-11-30). PC는 ⚙ 설정을 열어도 왼쪽 줄에 그대로 — 폰만 설정이 화면을 덮어 숨긴다
+  const penReady = reading || (!!notes && !split && !focus && tree.length > 0);
+  const penShown = penReady && toolsShown;
+
+  const help = () => { closePanel('settings'); setFocus(false); endCello(); exitNotes(); leave(); setTouring(true); };
+  // 📒 필터 결과 — 왼쪽 줄 숫자 · 필터 패널이 같이 쓴다 (목록은 방금 답한 문제를 더 남겨 따로 센다)
+  const wbView = notes ? workbookViewOf(snap, readUnits, books, notes) : null;
+  const pickWorkbook = (next: WorkbookPick) => {
+    setNotes(next); setFillBooks(false);
+    saveLocalPick(snap.subject.id, next);
+    if (!onPrefs) return;
+    if (pickSave.current) window.clearTimeout(pickSave.current.timer);
+    const subjectId = snap.subject.id;
+    const run = () => onPrefs({ workbook: { ...prefs?.workbook, [subjectId]: { books: [...next.books], formats: [...next.formats], results: [...next.results] } } });
+    pickSave.current = { run, timer: window.setTimeout(() => { pickSave.current = null; run(); }, 800) };
+  };
+  const openMake = () => {
+    if (!notes) return;
+    stopListen(); closePanel('filter');
+    const scopeIds = workbookUnitId && scopeUnitIds.has(workbookUnitId) ? [workbookUnitId] : scopeOr(undefined);
+    setSide({ kind: 'make', format: notes.formats.length === 1 ? notes.formats[0]! : null, scopeIds });
+  };
+  const settingsPanel = (
+    <SettingsPanel onTheme={(t) => onPrefs?.({ theme: t })} petOn={showNotes} onPetOn={pickNotes} voice={voice} voicesHere={voicesHere} onVoice={pickVoice} showSources={showSources} onSources={pickSources}
+      textScale={textScale} onTextScale={pickScale} onHelp={help} onClose={() => closePanel('settings')} account={account} />
+  );
+
+  const sidePanel = (() => {
+    if (side.kind === 'make') {
+      // 📒 문제집 줄의 ＋에서 온다 — 범위는 판 안에서 고르고, 닫으면 목록으로
+      const { format, scopeIds } = side;
+      const units = scopeIds.length ? unitsInScope(scopeTree, scopeIds) : [];
+      return <MyQuizMaker key="workbook" snap={snap} units={units} scopeTitle={scopeName(tree, scopeIds, snap.subject.name)} format={format}
+        scopeControl={<TreeCheck tree={scopeTree} value={scopeIds} onChange={(selection) => setSide({ kind: 'make', format, scopeIds: selection })} label="문제 만들기 범위" />}
+        onClose={() => setSide(NONE)} />;
+    }
+    return null;
+  })();
+
+  // 문제집 버튼: 켜면 개념 옆에 문제집(양옆), 끄면 개념만. 하나만 켜져 있으면 그것은 끄지 않는다(빈 화면 방지)
+  const toggleWorkbook = () => {
+    // 집중모드에서 누르면 원래 화면으로 — 문제집이 꺼져 있었으면 켠다
+    if (focus) { setFocus(false); setPanel(null); if (notes) return; }
+    if (notes && !conceptOn) return;
+    setPanel(null);
+    if (notes) { exitNotes(); return; }
+    notesSpot.current = conceptPane()?.scrollTop ?? null;
+    leave();
+    setWorkbookReview(null);
+    setWorkbookScroll((previous) => ({ unitId: null, nonce: previous.nonce + 1 }));
+    const pick = remembered();
+    setNotes(pick); setFillBooks(false);
+    // 고르지 않은 단계가 있으면(처음) 필터 패널을 바로 연다
+    if (!pick.books.length || !pick.formats.length || !pick.results.length) setPanel('filter');
+  };
+  // 개념 버튼: 문제집이 켜져 있을 때만 끄고 켠다. 끄면 문제집만, 켜면 양옆
+  const toggleConcept = () => {
+    if (focus) { setFocus(false); setPanel(null); if (conceptOn || !notes) return; }
+    if (!notes) return;
+    setPanel(null);
+    if (conceptOn) {
+      endCello(); stopListen(); setLookBlockId(null);
+      setConceptOn(false);
+      return;
+    }
+    if (workbookReview) backToWorkbook();
+    setConceptOn(true);
+  };
+  const toggleFocus = () => {
+    setPanel(null);
+    if (focus) { setFocus(false); return; }
+    stopListen(); endCello(); leave();
+    if (workbookReview) backToWorkbook();
+    setFocus(true);
+  };
+  const focusButton = <FocusRailButton on={focus} disabled={tree.length === 0} onToggle={toggleFocus} />;
+  // 필터: 문제집 칸 오른쪽 아래. 누르면 듣기처럼 그 자리 위로 카드가 열린다 (사용자 2026-12-02)
+  const filterButton = notes && wbView && <button type="button" className={`listen-main rail-panel-btn rail-filter ${filterOpen ? 'on' : ''}`} onClick={() => togglePanel('filter')}
+    aria-expanded={filterOpen} aria-label={`필터 · ${wbView.left.results}문제`} title={filterOpen ? '필터 닫기' : '필터: 문제집 → 유형 → 상태'}>
+    {filterOpen ? <X size={20} aria-hidden /> : <>
+      <ListFilter size={20} aria-hidden />
+      <span className="rail-count" aria-hidden>{wbView.left.results}</span>
+    </>}
+  </button>;
+  // 개념 · 문제집 버튼: 켜진 것은 또렷하게, 꺼진 것은 흐리게 (글자 없이)
+  const viewButtons = <>
+    <button type="button" className="study-view-toggle view-concept" aria-label="개념" aria-pressed={!focus && (!notes || conceptOn)}
+      title={focus || !notes ? '개념' : conceptOn ? '개념 끄기' : '개념 켜기'} onClick={toggleConcept}>
+      <img src="/icons/view-concept.png" alt="" />
+    </button>
+    <button type="button" data-tour="notes" className="study-view-toggle view-workbook" aria-label="문제집" aria-pressed={!focus && !!notes}
+      title={focus ? '문제집' : !notes ? '문제집 켜기' : conceptOn ? '문제집 끄기' : '문제집'} onClick={toggleWorkbook}>
+      <img src="/icons/view-workbook.png" alt="" />
+    </button>
+  </>;
+  const homeButton = <button type="button" className="rail-btn" onClick={onHome} aria-label="홈으로" title="홈으로"><Home size={20} aria-hidden /></button>;
+  // 폰에서 설정의 ×를 누르면 목차 판으로 돌아간다 (들어온 길 그대로)
+  const settingsButton = <SettingsButton className="rail-btn rail-panel-btn" open={settingsOpen}
+    onToggle={() => setPanel((open) => (open === 'settings' ? (phone ? 'toc' : null) : 'settings'))} />;
+  // 폰 펜 버튼: 목차 · 설정 · 필터가 덮고 있으면 그것을 닫고 말풍선을 보여 준다 (눌렀는데 아무것도 안 보이면 고장 같아서)
+  const togglePen = () => {
+    if (panel !== null) { setPanel(null); setPenOpen(true); return; }
+    setPenOpen(!penOpen);
+  };
+  const penBubble = phone && penShown && penOpen;
+  const penButton = <button type="button" className={`rail-btn rail-pen ${penBubble ? 'on' : ''}`} onClick={togglePen} disabled={!penReady}
+    aria-label="펜툴" aria-expanded={penBubble} title={penBubble ? '펜툴 접기' : '펜툴 열기'}>
+    <img className="rail-img" src={penBubble ? '/icons/pen-on.png' : '/icons/pen-off.png'} alt="" />
+  </button>;
+  // 왼쪽 줄: 🏠 · 펜툴 5개 · 개념 · 문제집 … 맨 아래 ☰ ⚙. 필터는 문제집 칸 오른쪽 아래 (사용자 2026-12-02)
+  // 펜툴 위아래 선은 펜툴 테두리가 긋는다 — 따로 선을 더 넣으면 두 줄이 된다
+  // 폰 아래 막대: 5칸 ☰ · 개념 · 문제집 · 집중모드 · 펜
+  const rail = <Rail tocOpen={tocShown} leading={phone ? undefined : homeButton}
+    onToc={() => setPanel(tocShown ? null : 'toc')}
+    tools={phone ? undefined : <>
+      {penShown && <div ref={setPenHost} />}
+      {viewButtons}
+      {focusButton}
+    </>}
+    trailing={phone ? <>{viewButtons}{focusButton}{penButton}</> : settingsButton} />;
+
+  const toc = tocShown && (
+    <aside className={`col col-1 col-scroll toc-open${focus ? ' over-focus' : ''}`}>
+      <Toc
+        title={snap.subject.name}
+        subjectId={snap.subject.id}
+        tree={scopeTree}
+        mastery={mastery}
+        selectedId={null}
+        openIds={NO_IDS}
+        viewingId={focus && focusUnitId ? focusUnitId : notesList && !twoUp ? workbookUnitId : activeUnit?.id ?? null}
+        onSelect={jump}
+        lead={phone ? homeButton : undefined}
+        trail={phone ? settingsButton : undefined}
+        cover={phone && settingsOpen ? <div className="toc-cover">{settingsPanel}</div> : undefined}
+        // 처리 중인 파일이 있을 때만 — 빈 칸이면 위 구분선만 남아 목차 아래에 가로선이 생긴다
+        footer={uploads.length > 0 &&
+          <div className="toc-foot">
+            {uploads.map((j) => (
+              <p key={j.id} className="toc-upload" role="status">
+                📥 {j.name} {j.status === 'reading' ? `글자 뽑는 중 ${j.page ?? 0}/${j.total ?? '?'}쪽` : j.status === 'saving' ? '저장 중…' : '대기 중'}
+                {j.status === 'reading' && j.total ? <progress max={j.total} value={j.page ?? 0} /> : null}
+              </p>
+            ))}
+          </div>
+        }
+      />
+    </aside>
+  );
+  const readingProps = { snap, units: readUnits, title: snap.subject.name, mastery, urls, onActiveUnit } as const;
+
+  return (
+    <SubjectViewContext.Provider value={{ canEdit, showNotes, setShowNotes: pickNotes, voice, showSources, blankUnits, readOnly: false, mine }}>
+    {/* 수식을 끈 과목(셸 기호 $가 많은 과목)은 화면·편집기 모두 $를 글자 그대로 */}
+    <MathContext.Provider value={snap.subject.mathEnabled !== false}>
+    {/* 셀로판지 판 색: 핵심어 글자(--cello-ink) · 판(--cello-film) · 판 가장자리 (tokens.css) */}
+    <div className="subject"
+      style={{ '--text-scale': textScale, ...(celloOn && { '--cello-ink': `var(--cello-${celloColor})`, '--cello-film': `var(--cello-${celloColor}-film)`, '--cello-edge': `var(--cello-${celloColor}-edge)` }) } as CSSProperties}>
+      {rail}
+      {touring && !notes && !focus && tree.length > 0 && <SubjectTour onClose={() => setTouring(false)} />}
+
+      {/* dual = 개념 · 문제집 양옆(폰 위아래). */}
+      <div className={`subject-grid mode-${mode}${twoUp ? ' dual' : ''}`}>
+        {/* 개념은 늘 그대로 둔다 — 📒 목록을 보는 동안엔 그 밑에 감춰 두어(스크롤 자리 그대로) 나가면 읽던 곳 */}
+        <main ref={setConceptEl} data-tour="read" className={`col col-2 col-scroll ${conceptShown && !focus ? '' : 'under-notes'}`} inert={!conceptShown || focus || undefined}>
+          {workbookReview && <div className="wb-back-bar">
+            <Button size="small" variant="ghost" onClick={backToWorkbook}>
+              <ArrowLeft size={15} aria-hidden /> 문제집으로
+            </Button>
+          </div>}
+          {tree.length === 0 ? (
+            <div className="read-empty">
+              <h2>아직 공부할 내용이 없어요</h2>
+              {onMagic ? <>
+                <p className="muted">🪄 마술봉에서 ① 원본을 넣고 ② ChatGPT ③ Gemini에 zip을 올려 ④ 결과를 넣으면 목차·설명·문제가 채워져요.</p>
+                <Button variant="primary" onClick={() => onMagic(snap.subject.id)}>🪄 마술봉</Button>
+              </> : <p className="muted">곧 채워져요.</p>}
+            </div>
+          ) : (
+            <Reading {...readingProps} highlightBlockIds={shownBlockIds} activeUnitId={activeUnit?.id ?? null}
+              scrollCmd={scrollCmd}
+              listenHost={reading && toolsShown ? listenHost : null} listen={{ stopN: listenStop }}
+              penHost={penShown ? penHost : null} penExtra={workbookEl} penNoNote={notesList && !twoUp}
+              scopeKey={snap.subject.id} scopeId={null} />
+          )}
+        </main>
+        {celloOn && <Cello pane={conceptEl} phone={phone} color={celloColor} onColor={pickCelloColor} onExit={endCello} />}
+        {notes && <section ref={setWorkbookPane} className={`col col-2 col-scroll notes-pane ${!notesList || focus ? 'away' : ''}`} inert={!notesList || focus || undefined} aria-label="문제집">
+          <Workbook snap={snap} units={readUnits} title={snap.subject.name} me={me} books={books} pick={notes} urls={urls}
+            active={notesList && !focus} scrollCmd={workbookScroll} onActiveUnit={setWorkbookUnitId} onLook={reviewWorkbookConcept}
+            onOpenFilter={() => setPanel('filter')} />
+        </section>}
+        {focus && <Suspense fallback={<FocusSkeleton />}>
+          <FocusMode snap={snap} tree={scopeTree} units={readUnits} urls={urls} activeUnitId={locationUnitId ?? activeUnit?.id ?? null} command={focusCmd} celloColor={celloColor}
+            tocOpen={tocShown} onToc={() => setPanel(tocShown ? null : 'toc')} onPlace={setFocusUnitId} />
+        </Suspense>}
+        {/* 집중모드 목차는 마인드맵 위를 덮는다. 바깥을 누르면 닫힌다 */}
+        {focus && tocShown && <div className="fm-toc-backdrop" aria-hidden />}
+        {/* 폰 펜 말풍선: 펜 버튼 바로 위, 꼬리가 펜 버튼을 가리킨다 */}
+        {penBubble && <div className="phone-pen-pop" ref={setPenHost} />}
+        {/* 칸마다 자기 오른쪽 아래에 자기 도구: 개념 = 듣기 · 셀로판지, 문제집 = 필터 (사용자 2026-12-02) */}
+        {toolsShown && reading && <div className="float-corner for-concept" role="group" aria-label="개념 도구">
+          {showNotes && <span className="study-listen-slot" ref={setListenHost} />}
+          {!showNotes && <button type="button" className="listen-main" disabled aria-label="듣기" title="설정에서 펫쌤을 켜면 들을 수 있어요"><Headphones size={20} aria-hidden /></button>}
+          <button type="button" data-tour="cello" className={`listen-main ${cello ? 'on' : ''}`} aria-label="셀로판지"
+            aria-pressed={cello} title="셀로판지" onClick={() => { if (phone) closePanel('settings'); setCello(!cello); }}>
+            <img className="rail-img" src={cello ? '/icons/blank-on.svg' : '/icons/blank-off.svg'} alt="" />
+          </button>
+        </div>}
+        {toolsShown && (notesList || twoUp) && filterButton && <div className="float-corner for-workbook" role="group" aria-label="문제집 도구">
+          <div className="wbf-anchor">
+            {filterOpen && notes && wbView && <div className="wbf-pop">
+              <WorkbookFilter view={wbView} pick={notes} onPick={pickWorkbook} onMake={openMake}
+                onDone={() => { flushPick(); closePanel('filter'); setWorkbookScroll((previous) => ({ unitId: null, nonce: previous.nonce + 1 })); }} />
+            </div>}
+            {filterButton}
+          </div>
+        </div>}
+        {side.kind !== 'none' && <aside className="col col-scroll col-3 sheet make">{sidePanel}</aside>}
+        {toc}
+      </div>
+
+      {/* ⚙ 설정: PC는 왼쪽 줄 옆. 폰 설정은 목차 판 맨 위 줄 아래(위 toc의 cover) */}
+      {settingsOpen && !phone && <div className="set-float">{settingsPanel}</div>}
+    </div>
+    </MathContext.Provider>
+    </SubjectViewContext.Provider>
+  );
+}
+
+// 🪄 패널은 관리 화면에서만 — 첫 화면 번들에서 뺀다
+const MagicPanel = lazy(() => import('./magic/MagicPanel').then((m) => ({ default: m.MagicPanel })));
+
+/** 관리 화면의 🪄 마술봉 — 과목 화면에 들어가지 않고 그 과목의 자료를 넣고 반영한다 */
+export function SubjectMagic({ subjectId, onClose, onGo }: { subjectId: Id; onClose: () => void; onGo: (nodeId: Id) => void }) {
+  const { data: snap } = useSubjectSnapshot(subjectId);
+  if (!snap) return <MagicSkeleton />;
+  return <div className="col-3"><Suspense fallback={<MagicSkeleton />}><MagicPanel snap={snap} onClose={onClose} onGo={onGo} /></Suspense></div>;
+}
+
+/** 🪄 마술봉 v2 — 과목 주인이 원본 → 가공(ChatGPT) → 생성(Gemini) → 반영까지 (앱 셸이 #/make?subject=로 연다) */
+export { MakePage } from './make/MakePage';

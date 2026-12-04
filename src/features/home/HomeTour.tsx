@@ -1,0 +1,17 @@
+/** 홈 화면 사용법 안내 — 처음 한 번 (부품은 src/ui/Tour). 홈에는 ⚙가 없어 다시 보기는 없다 */
+import { Tour, type TourStep } from '../../ui/Tour';
+
+export const HOME_TOUR_KEY = 'wingwing:home-tour-v1';
+
+const steps = (canEdit: boolean): TourStep[] => [
+  { target: '.home-term', title: '학기', body: '‹ › 로 한 학기씩 넘겨요. 처음엔 지금 학기가 열려요.' },
+  { target: '.hs-open', title: '과목', body: '누르면 지난번에 보던 단원부터 열려요. 빨간 점은 지금 수업 중이에요. 설정 · 로그아웃은 과목 안 ⚙에 있어요.' },
+  ...(canEdit ? [
+    { target: '.hs-edit', title: '✎ 내 과목 고치기', body: '내가 만든 과목에만 있어요. 달력 · 🪄 마술봉 · 과목 정보 · 순서 · 지우기를 여기서 해요.' },
+    { target: '.hs-add', title: '＋ 과목 추가', body: '새 과목을 만들고 🪄 마술봉에서 교재 · 강의노트를 넣으면 목차와 설명이 채워져요.' },
+  ] : []),
+];
+
+export function HomeTour({ onClose, canEdit }: { onClose: () => void; canEdit: boolean }) {
+  return <Tour steps={steps(canEdit)} seenKey={HOME_TOUR_KEY} onClose={onClose} />;
+}

@@ -1,0 +1,177 @@
+/**
+ * DataPort — UI가 데이터에 접근하는 유일한 길. mock(IndexedDB)과 Supabase가 같은 계약을 구현한다.
+ * 소유: Lead. 메서드를 바꾸거나 추가하려면 `제안:`.
+ */
+import type { TextEdit, TextEditTarget, TextEditVersion, MyQuizInput, PresenceWhere, QuizReport, QuizRequest, QuizShare, UserNote, NoteAnchor, NotePlace, MarkColor,
+  AIApplyJob,
+  ApplyPlan,
+  Asset,
+  BlockRevision,
+  ClassEvent,
+  SubjectCalendar,
+  ContentBlock,
+  ContentDraft,
+  Exam,
+  Id,
+  LectureSession,
+  Material,
+  MaterialKind,
+  QuizAttempt,
+  QuizMemo,
+  QuizUserState,
+  Subject,
+  SubjectSnapshot,
+  TextMark,
+} from '../types/schema';
+
+/** 과목 정보에서 고칠 수 있는 칸 */
+type SubjectFields = 'name' | 'schedule' | 'termYear' | 'termSeason' | 'termStart' | 'termEnd' | 'code' | 'section' | 'professor' | 'sortOrder' | 'published' | 'penEnabled' | 'mathEnabled';
+export type NewSubjectInput = Pick<Subject, 'name' | 'schedule'> & Partial<Pick<Subject, SubjectFields>> & {
+    exams?: Omit<Exam, 'id' | 'subjectId'>[];
+  };
+
+export type SubjectPatch = Partial<Pick<Subject, SubjectFields>>;
+/** 포스트잇 고치기: 안 준 칸은 그대로 */
+export type NotePatch = { markdown?: string; mediaPaths?: string[]; color?: MarkColor; place?: NotePlace };
+
+/**
+ * ▶ 이어서 — 사람 · 과목 · 유형(ox · mc3 · mc5)마다 한 줄 (quiz_resume, 6단계). 폰에서 풀던 걸 PC에서 이어 간다.
+ * 문제집 · 묶음은 화면이 정한 글자(features/subject/quiz/books.ts) — 화면이 읽을 때 다시 검사한다.
+ */
+export type ResumeFormat = 'ox' | 'mc3' | 'mc5';
+/** 문제 패널에서 고른 값 (고른 단계까지만) */
+export type QuizPickState = { scopeIds: Id[]; book?: string; bucket?: string; openBook?: boolean };
+/** 풀던 자리: 시작할 때 고른 값 + 정해진 문제 순서 + 지금 문제 */
+export type QuizRunState = { scopeIds: Id[]; book: string; bucket: string; openBook: boolean; order: Id[]; quizId: Id };
+export type QuizResumeRow = { format: ResumeFormat; pick?: QuizPickState; run?: QuizRunState; runAt?: string; updatedAt: string };
+/** 저장: 준 칸만 바꾼다. run: null = 다 풀어서 이어 갈 것이 없다 */
+export type QuizResumePatch = { pick?: QuizPickState; run?: QuizRunState | null };
+
+export interface DataPort {
+  currentUserId(): Promise<Id>;
+
+  // 과목·시험
+  listSubjects(): Promise<Subject[]>;
+  createSubject(input: NewSubjectInput): Promise<Subject>;
+  updateSubject(id: Id, patch: SubjectPatch): Promise<Subject>;
+  deleteSubject(id: Id): Promise<void>;
+  saveExam(exam: Omit<Exam, 'id'> & { id?: Id }): Promise<Exam>;
+  deleteExam(id: Id): Promise<void>;
+  /** 1열·2열 순서: 이 순서대로 sortOrder를 0, 1, 2…로 */
+  reorderSubjects(ids: Id[]): Promise<void>;
+  // 달력: 휴강·보강·시간 변경
+  saveClassEvent(input: Omit<ClassEvent, 'id' | 'createdAt'> & { id?: Id }): Promise<ClassEvent>;
+  deleteClassEvent(id: Id): Promise<void>;
+
+  /** 과목 하나를 그리는 데 필요한 전부 (attempts·quizStates는 현재 사용자 것만) */
+  getSnapshot(subjectId: Id): Promise<SubjectSnapshot>;
+  /** 홈 카드 · 달력: 보이는 과목마다 과목 · 시험 · 수업 일정 · 수업 기록(내 과목만). 요청 한 번 */
+  listSubjectCalendars(): Promise<SubjectCalendar[]>;
+
+  // 목차 직접 편집 (AI는 추가만 하고, 이름 변경·삭제는 사용자가 한다)
+  renameNode(id: Id, label: string): Promise<void>;
+  /** 같은 부모(null = 최상위) 아래 형제 전부의 새 순서 — 홈의 과목 순서처럼 통째로 */
+  reorderNodes(subjectId: Id, parentId: Id | null, ids: Id[]): Promise<void>;
+  deleteNode(id: Id): Promise<void>; // 아래 노드·블록까지. 기록이 있는 문제는 retired 처리
+
+  // 콘텐츠 (직접 수정·되돌리기·포스트잇)
+  saveRevision(input: {
+    blockId: Id;
+    draft: ContentDraft;
+    source: 'user-edit' | 'restore';
+    baseRevisionId: Id;
+  }): Promise<BlockRevision>;
+  listRevisions(blockId: Id): Promise<BlockRevision[]>; // 최신이 먼저
+  createPostit(nodeId: Id, draft: ContentDraft): Promise<ContentBlock>;
+  deleteBlock(id: Id): Promise<void>;
+
+  // 자료·그림
+  /** 자료 보관함: 뽑은 글자(pages)와 원본 파일(file)을 함께 저장한다 */
+  /** file = 원본 한 덩어리, parts = 큰 원본을 쪽 범위로 나눈 조각들 (둘 중 하나) */
+  createMaterial(input: { subjectId: Id; name: string; kind: MaterialKind; pageCount: number; pages?: Material['pages']; file?: Blob; parts?: { from: number; through: number; blob: Blob }[] }): Promise<Material>;
+  /** 쪽별 글자 (from~to쪽, 없으면 전부) */
+  getMaterialPages(id: Id, from?: number, to?: number): Promise<{ page: number; text: string }[]>;
+  deleteMaterial(id: Id): Promise<void>;
+  /** 원본 파일 내려받기용 URL. 원본이 없으면 '' */
+  /** 원본 내려받기 주소. part = fileParts의 순번(0부터), 조각이 없으면 무시 */
+  getMaterialFileUrl(material: Material, part?: number): Promise<string>;
+  uploadAsset(input: {
+    subjectId: Id;
+    key: string;
+    blob: Blob;
+    caption?: string;
+  }): Promise<Asset>;
+  /** 빈 그림 자리(storagePath '')나 기존 그림에 파일을 넣는다. 캡처를 붙여 넣을 때 쓴다 */
+  fillAsset(asset: Asset, blob: Blob): Promise<Asset>;
+  /** 화면에 쓸 URL (Supabase는 서명 URL, mock은 object URL). 빈 자리면 '' */
+  getAssetUrl(asset: Asset): Promise<string>;
+
+  // 펜툴 (형광펜·밑줄) — 현재 사용자 것만
+  listMarks(subjectId: Id): Promise<TextMark[]>;
+  addMark(input: Omit<TextMark, 'id' | 'userId' | 'createdAt'>): Promise<TextMark>;
+  deleteMarks(ids: Id[]): Promise<void>;
+
+  // 내 포스트잇 (개인 메모, user_notes) — 현재 사용자 것만
+  /** ✏️ 내 화면 글 (누구 과목이든 나만 고쳐 본다) */
+  listTextEdits(subjectId: Id): Promise<TextEdit[]>;
+  saveTextEdit(subjectId: Id, target: TextEditTarget, text: string): Promise<TextEdit>;
+  /** 🕘에서 '원래 글'로 (내 것을 걷어 공식 글을 다시 본다). 내 버전들은 남는다 */
+  deleteTextEdit(subjectId: Id, target: TextEditTarget): Promise<void>;
+  /** 🕘 내 버전 (최신이 먼저). saveTextEdit 할 때마다 저절로 쌓인다 */
+  listTextEditVersions(subjectId: Id, target: TextEditTarget): Promise<TextEditVersion[]>;
+  listNotes(subjectId: Id): Promise<UserNote[]>;
+  addNote(input: { subjectId: Id; nodeId: Id; markdown: string; anchor?: NoteAnchor; mediaPaths?: string[]; color?: MarkColor; place?: NotePlace }): Promise<UserNote>;
+  /** 안 준 칸은 그대로. mediaPaths에서 빠진 그림은 파일도 지운다 */
+  updateNote(id: Id, patch: NotePatch): Promise<UserNote>;
+  /** 포스트잇 그림 올리기 → Storage 경로. 경로를 addNote·updateNote의 mediaPaths에 넣어야 메모에 붙는다 */
+  uploadNoteImage(subjectId: Id, blob: Blob): Promise<string>;
+  /** 포스트잇 그림 화면용 URL. 못 받으면 '' */
+  getNoteImageUrl(subjectId: Id, path: string): Promise<string>;
+  deleteNote(id: Id): Promise<void>;
+
+  // 문제
+  retireQuiz(id: Id): Promise<void>;
+
+  // 내가 만드는 문제 — 열람자도. 만든 문제는 나만, 공유 신청 → 관리자 승인이면 모두
+  addMyQuizzes(subjectId: Id, quizzes: MyQuizInput[]): Promise<Id[]>;
+  setMyQuizShare(quizId: Id, share: Extract<QuizShare, 'requested' | 'private'>): Promise<void>;
+  retireMyQuiz(quizId: Id): Promise<void>;
+  /** 관리자: 공유 신청 목록 · 승인/거절 */
+  listQuizRequests(): Promise<QuizRequest[]>;
+
+  /** 접속 상태 알리기: 보는 곳이 바뀔 때 부르면, 화면이 열려 있는 동안 1분마다 다시 알린다 (mock은 아무것도 안 함) */
+  reportPresence(where: PresenceWhere | null): void;
+  reviewQuiz(quizId: Id, approve: boolean): Promise<void>;
+  /** 🚩 신고: 누구나 · 관리자: 열린 신고 목록과 처리(retire = 문제 내리기, dismiss = 그대로 두고 닫기) */
+  reportQuiz(quizId: Id, message: string): Promise<void>;
+  listQuizReports(): Promise<QuizReport[]>;
+  resolveQuizReport(reportId: Id, action: 'retire' | 'dismiss'): Promise<void>;
+  /** 선지를 고를 때마다 한 줄. solveId는 풀이를 시작할 때 화면이 만든 UUID(한 풀이 동안 같음) */
+  addAttempt(input: Pick<QuizAttempt, 'quizId' | 'solveId' | 'selectedChoice' | 'isCorrect' | 'peeked' | 'contentHash'>): Promise<QuizAttempt>;
+  saveQuizUserState(input: { quizId: Id; bookmarked?: boolean }): Promise<QuizUserState>;
+  /** 연습장 한 장 저장(같은 id면 덮어씀). 글은 비어 있지 않아야 한다 */
+  saveQuizMemo(input: Pick<QuizMemo, 'id' | 'quizId' | 'text'>): Promise<QuizMemo>;
+  deleteQuizMemo(id: Id): Promise<void>;
+  /** ▶ 이어서: 이 과목의 내 것 (유형마다 하나, 많아야 셋). 두 기기에서 같이 풀면 마지막에 저장한 쪽이 이긴다 */
+  listQuizResume(subjectId: Id): Promise<QuizResumeRow[]>;
+  saveQuizResume(subjectId: Id, format: ResumeFormat, patch: QuizResumePatch): Promise<QuizResumeRow>;
+
+  // 수업 기록
+  saveLectureSession(
+    input: Pick<LectureSession, 'subjectId' | 'date' | 'liveScratchpad' | 'transcriptText'> & Partial<Pick<LectureSession, 'recording'>> & { id?: Id },
+  ): Promise<LectureSession>;
+  deleteLectureSession(id: Id): Promise<void>;
+
+  // AI 반영 (구분자 텍스트 → ApplyPlan)
+  /** 한 번에(트랜잭션) 넣는다. figures는 호출 전에 uploadAsset으로 올려 둔다 */
+  applyPlan(plan: ApplyPlan): Promise<AIApplyJob>;
+  undoApplyJob(jobId: Id): Promise<void>;
+  listApplyJobs(subjectId: Id): Promise<AIApplyJob[]>; // 최신이 먼저
+
+  // 🪄 마술봉 작업대 (과목 주인만) — 가공 데이터·쓰기로 한 결과 파일. 모양은 features/subject/make/workbench.ts
+  getWorkbench(subjectId: Id): Promise<{ data: Record<string, unknown>; updatedAt: string | null }>;
+  /** 통째로 저장. base = 마지막으로 읽은 updatedAt — 그 사이 다른 곳에서 바꿨으면 실패한다 */
+  saveWorkbench(subjectId: Id, data: Record<string, unknown>, base: string | null): Promise<{ updatedAt: string }>;
+  /** 가공에서 알게 된 쪽 보정(책 쪽 = PDF 쪽 − pageOffset)·주차만 고친다 */
+  updateMaterial(id: Id, patch: { pageOffset?: number | null; week?: number | null }): Promise<void>;
+}

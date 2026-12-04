@@ -1,0 +1,172 @@
+.solve { height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--color-surface); border-radius: var(--radius-lg); overflow: hidden; }
+/* 끝 화면은 머리줄 · 아래 줄 없이 가운데 한 칸 */
+.solve.is-end { grid-template-rows: minmax(0, 1fr); }
+.solve-progress { padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4); border-bottom: 1px solid var(--color-border); }
+/* 아래: 진도율 + 이전·다음 */
+.solve-foot { border-top: 1px solid var(--color-border); background: var(--color-surface); }
+.solve-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.solve-heading > div { min-width: 0; display: grid; }
+.solve-heading strong { font-size: var(--text-sm); }
+.solve-heading .muted { font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.solve-track { display: flex; justify-content: center; align-items: flex-end; height: 104px; padding-bottom: var(--space-3); gap: var(--space-2); }
+.solve-slot { position: relative; display: flex; justify-content: center; align-items: end; flex: 1; max-width: 72px; height: 100%; }
+.solve-slot.outside { display: none; }
+.solve-dot { width: 26px; height: 26px; border: 2px solid var(--color-border-strong); border-radius: 50%; display: grid; place-items: center; font-size: var(--text-xs); font-weight: 800; }
+.solve .o, .solve-dot.o { color: var(--color-ok); }
+.solve .peek, .solve-dot.peek { color: var(--color-warn); }
+.solve .x, .solve-dot.x { color: var(--color-danger); }
+.solve-dot.o { border-color: var(--color-ok); background: var(--color-ok); }
+.solve-dot.peek { border-color: var(--color-warn); background: var(--color-warn); }
+.solve-dot.x { border-color: var(--color-danger); background: var(--color-danger); }
+.solve-pet { position: absolute; bottom: var(--space-6); width: 60px; height: 60px; padding: var(--space-1); border: 0; background: none; cursor: pointer; }
+.solve-pet img { width: 100%; height: 100%; object-fit: contain; }
+.solve-heart, .solve-pat { position: absolute; right: 0; top: 0; color: var(--color-ok); font-size: var(--text-lg); }
+/* 밝은 진행도 점에서도 결과 기호가 보이게 한다. */
+.solve .solve-dot:is(.o, .peek, .x) { color: var(--color-accent-contrast); }
+.solve-dot.o::after { content: 'O'; }
+.solve-dot.peek::after { content: '△'; }
+.solve-dot.x::after { content: 'X'; }
+/* 지난번 결과: 이번 결과와 구분되게 흐리게 */
+.solve-dot.past { opacity: .4; }
+.solve-pat { color: var(--color-warn); }
+.solve-pet.joy, .solve-end-pet.joy { animation: solve-joy .65s ease-in-out 2; }
+.solve-pet.pat, .solve-end-pet.pat { animation: solve-pat 1.2s ease-in-out 2; }
+.solve-pet.eating { animation: solve-hop .45s ease-out; }
+.solve-snack { position: absolute; bottom: var(--space-8); font-size: 28px; }
+.solve-snack img, .solve-bite img { width: 30px; height: 30px; object-fit: contain; }
+.solve-snack.wanted { animation: solve-want 1.8s ease-in-out infinite; }
+.solve-bite { position: absolute; bottom: 0; right: 0; font-size: 24px; animation: solve-eat 1.5s .4s both; }
+.solve-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-4); }
+.solve-card { display: grid; gap: var(--space-4); }
+.solve-question { font-size: var(--text-lg); line-height: 1.7; }
+.solve-question:focus { outline: none; }
+.solve-choices { display: grid; list-style: none; padding: 0; margin: 0; gap: var(--space-3); }
+.solve-choices button { width: 100%; display: flex; align-items: baseline; gap: var(--space-3); text-align: left; padding: var(--space-3); border: 0; border-radius: var(--radius); background: var(--color-bg); cursor: pointer; line-height: 1.65; }
+.solve-choices button:hover:not(:disabled) { background: var(--color-accent-soft); }
+.solve-choices button:disabled { cursor: default; color: inherit; opacity: 1; }
+.solve-choice-no { flex: none; color: var(--color-text-muted); font-weight: 700; }
+.solve-explanation { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-2); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); color: var(--color-text-muted); }
+.solve-overall { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: var(--space-3); padding: var(--space-3); background: var(--color-surface-2); border-radius: var(--radius); }
+/* 🔍 관련 개념 보기: 해설 끝. 테두리 없이 글자색 아이콘 */
+.solve-card button.solve-look { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--color-text); cursor: pointer; }
+.solve-card button.solve-look:hover, .solve-card button.solve-look:focus-visible { background: var(--color-surface-2); color: var(--color-accent); }
+/* 선지 칸 안 맨 오른쪽: 칸 위에 겹쳐 올리고, 글이 아이콘 밑으로 들어가지 않게 칸 오른쪽을 비운다 */
+.solve-choice { position: relative; }
+.solve-choice.has-look > button:not(.solve-look) { padding-right: calc(var(--space-3) + 32px + var(--space-2)); }
+.solve-choice > button.solve-look { position: absolute; top: 50%; right: var(--space-2); transform: translateY(-50%); }
+.solve-choice:has(> button.is-hit) > button.solve-look { color: var(--color-accent-contrast); }
+.solve-choice:has(> button.is-hit) > button.solve-look:is(:hover, :focus-visible) { background: none; color: var(--color-accent-contrast); }
+/* PC(마우스)는 그 선지·해설에 올렸을 때만, 폰(hover 없음)은 늘 보인다 */
+@media (hover: hover) {
+  .solve-look { opacity: 0; transition: opacity 0.12s; }
+  .solve-choices li:hover .solve-look, .solve-overall:hover .solve-look, .solve-ox-notes > div:hover .solve-look, .solve-look:focus-visible { opacity: 1; }
+}
+.solve-overall > span { font-weight: 800; }
+.solve-nav { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); padding: 0 var(--space-4) var(--space-3); }
+/* 결과 표시 — 모든 유형 같은 규칙. 무엇을 고르든 고르는 순간 정답 칸이 배경색으로 꽉 차며 톡,
+   틀리게 고른 칸은 흔들리기만 한다 (OX는 흔들린 뒤 작아지며 사라진다) */
+.solve-choices button { transition: background-color .25s, color .25s, opacity .35s, transform .15s; }
+.solve-choices button.is-hit { background: var(--color-ok); color: var(--color-accent-contrast); animation: solve-hit .42s ease-out; }
+.solve-choices button.is-miss { background: var(--color-danger-soft); color: var(--color-danger); animation: solve-miss .4s ease-in-out; }
+.solve-choices button:is(.is-hit, .is-miss) .solve-choice-no { color: inherit; }
+@keyframes solve-hit { 0% { transform: scale(.96); } 55% { transform: scale(1.03); } 100% { transform: none; } }
+@keyframes solve-miss { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+@keyframes solve-vanish { to { transform: scale(.3); opacity: 0; visibility: hidden; } }
+/* OX: 좌우 두 칸. 기다릴 땐 옅은 제 색, 고르면 정답 칸이 제 색으로 꽉 차고 틀린 칸은 흔들린 뒤 흐려진다 */
+.solve-choices.is-ox { grid-template-columns: 1fr 1fr; }
+.solve-choices.is-ox button { justify-content: center; align-items: center; min-height: 128px; font-size: 52px; font-weight: 800; line-height: 1; border-radius: var(--radius-lg); }
+.solve-choices.is-ox .ox-o { background: var(--color-ok-soft); color: var(--color-ok); }
+.solve-choices.is-ox .ox-x { background: var(--color-danger-soft); color: var(--color-danger); }
+.solve-choices.is-ox button:hover:not(:disabled) { transform: translateY(-3px); }
+.solve-choices.is-ox button:active:not(:disabled) { transform: scale(.97); }
+/* OX: 정답 칸은 제 색으로 꽉 차며 톡, 틀리게 고른 칸은 제 색 그대로 흔들린 뒤 작아지며 사라진다 */
+.solve-choices.is-ox .ox-o.is-hit { background: var(--color-ok); color: var(--color-accent-contrast); }
+.solve-choices.is-ox .ox-x.is-hit { background: var(--color-danger); color: var(--color-accent-contrast); }
+.solve-choices.is-ox .ox-o.is-miss { background: var(--color-ok-soft); color: var(--color-ok); }
+.solve-choices.is-ox .ox-x.is-miss { background: var(--color-danger-soft); color: var(--color-danger); }
+.solve-choices.is-ox button.is-miss { animation: solve-miss .4s ease-in-out, solve-vanish .35s .45s ease-in forwards; }
+.solve-ox-notes { display: grid; gap: var(--space-2); }
+.solve-ox-notes > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2); align-items: baseline; }
+.solve-ox-notes > div > b { padding-left: var(--space-3); }
+.solve-ox-notes > div > b { color: var(--color-text-muted); }
+.solve-ox-notes .ox-o > b { color: var(--color-ok); }
+.solve-ox-notes .ox-x > b { color: var(--color-danger); }
+.solve-ox-notes .solve-explanation { padding-left: 0; }
+/* 단답: 내 답 칸도 같은 결과 색 */
+.solve-short { display: grid; gap: var(--space-3); }
+.solve-short-answer { margin: 0; font-weight: 700; }
+.solve-short.is-hit > .ui-input { box-shadow: inset 0 0 0 3px var(--color-ok); }
+.solve-short.is-miss > .ui-input { box-shadow: inset 0 0 0 3px var(--color-danger); }
+@media (max-width: 760px) { .solve-choices.is-ox button { min-height: 104px; font-size: 44px; } }
+@media (prefers-reduced-motion: reduce) {
+  .solve-choices button { animation: none !important; transition: none; }
+  .solve-choices.is-ox button.is-miss { visibility: hidden; }
+}
+.solve-nav .ui-button { min-height: 44px; }
+.solve-note { width: 100%; resize: vertical; min-height: 72px; font: inherit; font-size: var(--text-sm); color: var(--color-text); background: var(--postit-bg); border: 1px solid var(--postit-edge); border-radius: 4px 4px 14px 4px; padding: var(--space-3) var(--space-4); box-shadow: var(--shadow-note); }
+.solve-memo { display: grid; gap: var(--space-2); }
+.solve-past-toggle { justify-self: start; display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius); background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.solve-past-toggle:hover { background: var(--color-surface-2); }
+.solve-past-toggle svg { transition: transform .15s; }
+.solve-past-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.solve-past { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.solve-past .solve-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; box-sizing: border-box; min-height: 0; }
+.solve-past time { color: var(--color-text-muted); font-size: var(--text-xs); }
+.solve-past .solve-note button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--color-text-muted); cursor: pointer; }
+.solve-past .solve-note button:hover { background: var(--color-surface-2); color: var(--color-danger); }
+.solve-past p { grid-column: 1 / -1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.solve-note::placeholder { color: var(--color-text-muted); }
+.solve-note:focus { outline: 2px solid var(--postit-edge); }
+.solve-end { display: grid; justify-items: center; align-content: center; gap: var(--space-6); min-height: 100%; padding: var(--space-6) 0; }
+.solve-end-pet { width: 112px; height: 112px; }
+.solve-tally { display: flex; gap: var(--space-6); font-size: var(--text-xl); }
+.solve-end .qp-row { justify-content: center; flex-wrap: wrap; }
+/* 끝 화면 버튼은 테두리 없이 바탕색으로 (화면 규칙) */
+.solve-end .ui-button { border-color: transparent; }
+.solve-end .ui-button:not(.primary) { background: var(--color-surface-2); }
+.solve-end .ui-button:not(.primary):hover:not(:disabled) { border-color: transparent; background: var(--color-accent-soft); }
+.solve-more { color: var(--color-text-muted); }
+/* 단원 넘김: 다음 단원 이름이 진행도 자리를 오른쪽에서 왼쪽으로 지나가는 동안 점·펫쌤은 숨고, 문제 카드는 자리만 지킨다 */
+.solve-track { position: relative; }
+.solve-track.is-name > .solve-slot, .solve-track.is-name > .solve-more { visibility: hidden; }
+.solve-turn-name { position: absolute; inset: 0 0 var(--space-4); display: grid; place-items: center; overflow: hidden; pointer-events: none; }
+.solve-turn-name b { max-width: 100%; padding: var(--space-2) var(--space-4); border-radius: 999px; background: var(--color-accent-soft); color: var(--color-accent); font-size: var(--text-lg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: solve-turn-name ease-in-out both; }
+.solve-body.is-hold .solve-card { visibility: hidden; }
+@keyframes solve-timer { to { transform: scaleX(0); } }
+@keyframes solve-joy { 40% { transform: translateY(-10%) rotate(-8deg); } 70% { transform: translateY(-5%) rotate(8deg); } }
+@keyframes solve-pat { 50% { transform: rotate(-8deg) translateY(4%); } }
+@keyframes solve-hop { from { transform: translateX(-72px) translateY(-16px); } to { transform: translateX(0) translateY(0); } }
+@keyframes solve-eat { 0%, 20% { transform: scale(1); opacity: 1; } 40% { transform: scale(.8); } 65% { transform: scale(.5); } 100% { transform: scale(0); opacity: 0; } }
+@keyframes solve-turn-name { 0% { opacity: 0; transform: translateX(40px); } 14%, 86% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateX(-40px); } }
+@keyframes solve-want { 50% { transform: translateY(-12%) rotate(8deg); } }
+@media (max-width: 760px) {
+  .solve { border-radius: 0; }
+  .solve-slot.outside { display: flex; }
+  .solve-slot.phone-outside { display: none; }
+  .solve-slot { max-width: 88px; }
+  .solve-track { height: 100px; }
+  .solve-body { padding: var(--space-4); }
+  .solve-nav { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .solve-pet, .solve-end-pet, .solve-snack, .solve-bite { animation: none !important; }
+  .solve-bite { display: none; }
+}
+/* 컨닝 남은 횟수: 펫쌤 머리 위 작은 점 셋(남은 만큼 채움), 다 쓰면 흐리게 */
+.solve-peeks { position: absolute; left: 50%; top: calc(-1 * var(--space-2)); transform: translateX(-50%); display: flex; gap: var(--space-half); }
+.solve-peeks > i { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--color-accent); }
+.solve-peeks > i.on { background: var(--color-accent); }
+.solve-pet.spent { cursor: default; }
+.solve-pet.spent .solve-peeks { opacity: .4; }
+span.solve-pet { cursor: default; }
+
+/* 머리 한 줄 */
+.solve-where { flex: 0 1 auto; min-width: 0; font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.solve-count { flex: none; font-size: var(--text-xs); color: var(--color-text-muted); }
+.solve-heading-gap { flex: 1; }
+.solve-heading .qc-card-meta { flex: none; gap: 0; }
+/* 신고 · 별표 · 닫기: 같은 크기 칸에 가운데 정렬해야 한 줄로 보인다 */
+.solve-heading .qc-report { display: flex; }
+.solve-heading :is(.qc-report-btn, .qc-star, .ui-button[aria-label="나가기"]) { display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; line-height: 1; }
+/* 세 버튼 모두 글자색 한 가지 (별표를 켜면 별만 별색) */
+.solve-heading :is(.qc-report-btn, .qc-star:not(.on), .ui-button[aria-label="나가기"]) { color: var(--color-text); opacity: 1; }

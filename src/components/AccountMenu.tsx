@@ -1,0 +1,79 @@
+/**
+ * ⚙️ 설정 안의 계정 칸: [내 이름(누르면 닉네임 바꾸기) | 로그아웃] · (만들기 권한 없으면) 🪄 만들기 신청 · (관리자) [🛠 개발자 모드 OFF|ON, 켜면 아래에 개발자 화면 칸 버튼들].
+ * 화면 모서리에는 아무것도 띄우지 않는다 — 관리자도 친구들과 같은 화면을 보고, 관리 일은 ⚙️ 안에서만.
+ * ⚙️ 설정 패널은 홈·학습 화면이 같은 것(SettingsPanel)을 쓰고, 이 계정 칸은 앱 셸이 넘긴다.
+ */
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import NicknameDialog from './NicknameDialog';
+import { useAuth } from '../contexts/AuthContext';
+import { accessRequestAPI } from '../services/api';
+import { navigate } from '../utils/hashRoute';
+import { OnOff } from '../ui';
+import { ADMIN_PARTS } from '../pages/adminParts';
+import './auth.css';
+
+/** 관리자 전환 — 앱 셸이 채운다 */
+export type AdminControls = {
+  manage: boolean; // 🛠 개발자 모드(만들기·고치기 버튼이 보임). 끄면 친구와 같은 화면
+  onManage: (on: boolean) => void;
+  viewAs?: { name: string } | null; // 👁 그 사람 화면 보는 중
+  onLeaveViewAs?: () => void;
+};
+
+function AdminItems({ admin }: { admin: AdminControls }) {
+  const pending = useQuery({
+    queryKey: ['access-requests', 'pending'],
+    queryFn: () => accessRequestAPI.listAccessRequests('pending'),
+    refetchInterval: 60_000,
+  });
+  const waiting = pending.data?.length ?? 0;
+  if (admin.viewAs && admin.onLeaveViewAs) {
+    return (
+      <button type="button" role="menuitem" className="acct-btn" onClick={admin.onLeaveViewAs}>
+        <span><strong>👁 {admin.viewAs.name} 화면 보는 중</strong><small>눌러서 나가기 · 개발자 화면으로</small></span>
+      </button>
+    );
+  }
+  // [🛠 개발자 모드 · OFF|ON], 켜면 바로 아래에 개발자 화면 칸 버튼들(누르면 그 칸만 넓게). 대기 숫자는 꺼져 있어도 이름에 붙인다
+  return (
+    <>
+      <div className="set-onoff">
+        <span><strong>🛠 개발자 모드{waiting > 0 && <span className="header-badge" aria-label={`만들기 신청 대기 ${waiting}건`}>{waiting}</span>}</strong><small>켜면 만들기 · 고치기 버튼이 보여요</small></span>
+        <OnOff label="개발자 모드" on={admin.manage} onChange={admin.onManage} />
+      </div>
+      {admin.manage && ADMIN_PARTS.map((p) => (
+        <button key={p.key} type="button" role="menuitem" className="acct-btn acct-part" onClick={() => navigate(`/admin?part=${p.key}`)}>
+          <strong>{p.label}{p.key === 'requests' && waiting > 0 && <span className="header-badge" aria-label={`대기 ${waiting}건`}>{waiting}</span>}</strong>
+        </button>
+      ))}
+    </>
+  );
+}
+
+export function AccountItems({ admin }: { admin?: AdminControls }) {
+  const { user, logout, isAdmin } = useAuth();
+  const [nicking, setNicking] = useState(false);
+  if (!user) return null;
+  return (
+    <div className="acct-items">
+      {/* 이름을 누르면 닉네임 바꾸기, 바로 오른쪽은 로그아웃 */}
+      <div className="acct-row">
+        <button type="button" role="menuitem" className="acct-btn acct-who" onClick={() => setNicking(true)} title="닉네임 바꾸기 — 내가 만든 문제에 붙는 이름">
+          <strong>{user.nickname || user.name || '내 계정'}</strong><small>{user.email}</small>
+        </button>
+        <button type="button" role="menuitem" className="acct-btn acct-out" onClick={() => void logout().then(() => navigate('/login'))}>
+          <strong>로그아웃</strong>
+        </button>
+      </div>
+      {/* 열람은 아주대 계정이면 바로, 🪄 만들기는 신청 → 관리자 승인 (2026-11-23) */}
+      {!user.canMake && (
+        <button type="button" role="menuitem" className="acct-btn" onClick={() => navigate('/make-request')}>
+          <span><strong>🪄 만들기 신청</strong><small>내 과목을 만들고 자료로 채우기 — 관리자가 승인하면 열려요</small></span>
+        </button>
+      )}
+      {admin && isAdmin() && <AdminItems admin={admin} />}
+      {nicking && <NicknameDialog open required={false} onClose={() => setNicking(false)} />}
+    </div>
+  );
+}

@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import type { Material } from '../../../types/schema';
+import { assignShorts } from './process';
+import { nextTask, readBatches, type Task } from './todo';
+import { emptyProcessed, type ProcChapter, type Processed, type Workbench } from './workbench';
+
+let order = 0;
+const mat = (id: string, name: string, kind: Material['kind'], pageCount: number, extra: Partial<Material> = {}): Material => ({
+  id, subjectId: 's', name, kind, pageCount, pageChars: Array.from({ length: pageCount }, () => 0), createdAt: `2026-11-15T00:00:${String(order++).padStart(2, '0')}Z`, ...extra,
+});
+const wbOf = (processed: Processed, results: Workbench['results'] = {}): Workbench => ({ processed, results, runs: [], applied: {} });
+const ch = (key: string): ProcChapter => ({ key, title: key, ranges: {}, make: true, lectures: [] });
+const chapters = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, ch(k)]));
+const made = { '개념.md': '### 단원', '설명_딱쌤.md': 'x', '설명_다정쌤.md': 'x', '설명_야야쌤.md': 'x', '문제.md': 'x' };
+const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+const read = (t: Task | null) => (t?.kind === '가공' ? t.asks : null);
+
+describe('할 일 정하기 (v3)', () => {
+  it('아무것도 없으면 할 일 없음 (화면은 원본 넣기만)', () => {
+    expect(nextTask({ materials: [], wb: wbOf(emptyProcessed()), lectures: [] })).toBeNull();
+  });
+
+  it('스캔 교재(저장 조각 여러 개): 조각 하나 = 가공 zip 하나, 끝낸 쪽 다음 조각으로', () => {
+    const book = mat('book', '생명과학.pdf', 'textbook', 522, { fileParts: [{ from: 1, through: 110 }, { from: 111, through: 230 }, { from: 231, through: 522 }] });
+    const note = mat('n7', '7장.md', 'slides', 1);
+    const mats = [book, note];
+    let p = assignShorts(emptyProcessed(), mats);
+    const t1 = nextTask({ materials: mats, wb: wbOf(p), lectures: [] });
+    expect(read(t1)).toEqual([{ materialId: 'book', pdfPages: range(1, 110) }]);
+    expect(t1!.files).toContain('교재/교재/p0001.jpg');
+    expect(t1!.files).toContain('지금장.md');
+    // AI가 1~80쪽만 끝냈다 → 남은 81~110쪽부터 (같은 조각)
+    p = { ...p, readPages: { book: range(1, 80) } };
+    expect(read(nextTask({ materials: mats, wb: wbOf(p), lectures: [] }))).toEqual([{ materialId: 'book', pdfPages: range(81, 110) }]);
+    p = { ...p, readPages: { book: range(1, 110) } };
+    expect(read(nextTask({ materials: mats, wb: wbOf(p), lectures: [] }))).toEqual([{ materialId: 'book', pdfPages: range(111, 230) }]);
+    // 교재를 다 끝내면 노트
+    p = { ...p, readPages: { book: range(1, 522) } };
+    const t4 = nextTask({ materials: mats, wb: wbOf(p), lectures: [] });
+    expect(read(t4)).toEqual([{ materialId: 'n7' }]);
+    expect(t4!.files).toContain(`노트/${p.materials.n7!.short}/7장.md`);
+  });
+
+  it('작은 파일 여러 개는 zip 하나에 (100쪽까지), 안 들어가는 파일은 쪼개지 않고 다음 zip', () => {
+    const mats = [mat('o', '00_강의개요.pdf', 'slides', 7), mat('a', '01_linux.pdf', 'slides', 26), mat('b', '02_bash.pdf', 'slides', 62), mat('c', '03_git.pdf', 'slides', 24), mat('q', '퀴즈1.jpg', 'past-exam', 1)];
+    const p = assignShorts(emptyProcessed(), mats);
+    expect(read(nextTask({ materials: mats, wb: wbOf(p), lectures: [] }))).toEqual([
+      { materialId: 'o', pdfPages: range(1, 7) }, { materialId: 'a', pdfPages: range(1, 26) }, { materialId: 'b', pdfPages: range(1, 62) },
+    ]);
+    const p2 = { ...p, readPages: { o: range(1, 7), a: range(1, 26), b: range(1, 62) } };
+    expect(read(nextTask({ materials: mats, wb: wbOf(p2), lectures: [] }))).toEqual([{ materialId: 'c', pdfPages: range(1, 24) }, { materialId: 'q' }]);
+  });
+
+  it('조각 없는 큰 파일(100쪽 넘음)만 나눈다', () => {
+    const mats = [mat('big', '교재.pdf', 'textbook', 250)];
+    const p = assignShorts(emptyProcessed(), mats);
+    expect(read(nextTask({ materials: mats, wb: wbOf(p), lectures: [] }))).toEqual([{ materialId: 'big', pdfPages: range(1, 100) }]);
+  });
+
+  it('가공이 끝나면 개념 박스가 없는 장 모두 만들기 (수업에서 다루는지 따지지 않음)', () => {
+    const mats = [mat('a', '01.pdf', 'slides', 3)];
+    const p: Processed = { ...assignShorts(emptyProcessed(), mats), readPages: { a: [1, 2, 3] }, chapters: chapters('1장', '2장'), figures: [{ key: 'c1-01', chapter: '1장', material: '노트1', pdfPage: 2, caption: '그림' }], exercises: { '2장': '1. …' } };
+    const t = nextTask({ materials: mats, wb: wbOf(p), lectures: [] });
+    expect(t).toMatchObject({ kind: '만들기', ai: 'Gemini', chapters: ['1장', '2장'], lectures: [], made: [] });
+    expect(t!.files).toEqual(['README.md', '작업.json', '지시서/개념.md', '지시서/설명.md', '지시서/문제.md', '1장/README.md', '1장/자료.md', '1장/그림목록.md', '2장/README.md', '2장/자료.md', '2장/기출.md']);
+  });
+
+  it('새 전사본만: 수업 블록 일만, 이미 만든 장 모두가 후보', () => {
+    const mats = [mat('a', '01.pdf', 'slides', 3)];
+    const p: Processed = { ...assignShorts(emptyProcessed(), mats), readPages: { a: [1, 2, 3] }, chapters: chapters('1장', '2장'), lecturesSeen: ['2026-10-30'] };
+    const t = nextTask({ materials: mats, wb: { ...wbOf(p, { '1장': made, '2장': made }), learning: { includeLectures: true, feedback: '', pending: {} } }, lectures: ['2026-10-30', '2026-11-06'] });
+    expect(t).toMatchObject({ kind: '만들기', chapters: [], lectures: ['2026-11-06'], made: ['1장', '2장'] });
+    expect(t!.files).toEqual(['README.md', '작업.json', '지시서/문제.md', '지시서/수업.md', '수업/README.md', '수업/전사본_2026-11-06.txt', '수업/1장/개념.md', '수업/2장/개념.md']);
+  });
+
+  it('새 파일 + 새 전사본: 가공 먼저, 그다음 만들기 zip 하나에 새 장과 수업 블록', () => {
+    const mats = [mat('a', '01.pdf', 'slides', 3), mat('b', '02.pdf', 'slides', 4)];
+    let p: Processed = { ...assignShorts(emptyProcessed(), mats), readPages: { a: [1, 2, 3] }, chapters: chapters('1장'), lecturesSeen: ['2026-10-30'] };
+    const wb = (x: Processed) => ({ ...wbOf(x, { '1장': made }), learning: { includeLectures: true, feedback: '', pending: {} } });
+    expect(nextTask({ materials: mats, wb: wb(p), lectures: ['2026-10-30', '2026-11-06'] })).toMatchObject({ kind: '가공', asks: [{ materialId: 'b', pdfPages: [1, 2, 3, 4] }] });
+    p = { ...p, readPages: { a: [1, 2, 3], b: [1, 2, 3, 4] }, chapters: chapters('1장', '2장') };
+    const t = nextTask({ materials: mats, wb: wb(p), lectures: ['2026-10-30', '2026-11-06'], makeAi: 'Gemini' });
+    expect(t).toMatchObject({ kind: '만들기', ai: 'Gemini', chapters: ['2장'], lectures: ['2026-11-06'], made: ['1장'] });
+    expect(t!.files).toEqual(expect.arrayContaining(['2장/자료.md', '수업/전사본_2026-11-06.txt', '수업/1장/개념.md', '지시서/수업.md']));
+  });
+
+  it('장이 아직 없으면 전사본은 기다린다, 다 됐으면 할 일 없음', () => {
+    expect(nextTask({ materials: [], wb: wbOf(emptyProcessed()), lectures: ['2026-10-30'] })).toBeNull();
+    const mats = [mat('a', '01.pdf', 'slides', 1)];
+    const p: Processed = { ...assignShorts(emptyProcessed(), mats), readPages: { a: [1] }, chapters: chapters('1장'), lecturesSeen: ['2026-10-30'] };
+    expect(nextTask({ materials: mats, wb: wbOf(p, { '1장': made }), lectures: ['2026-10-30'] })).toBeNull();
+  });
+});
+
+describe('가공 zip 수 (화면의 1/2)', () => {
+  it('오픈소스SW입문 1회차 모양: 7+26+62쪽 한 zip, git 24쪽 다음 zip → 2개, 하나 끝내면 1개', () => {
+    const mats = [mat('o0', '00_강의개요.pdf', 'slides', 7), mat('o1', '01_linux.pdf', 'slides', 26), mat('o2', '02_bash.pdf', 'slides', 62), mat('o3', '03_git.pdf', 'slides', 24)];
+    const p = assignShorts(emptyProcessed(), mats);
+    expect(readBatches(p, mats)).toBe(2);
+    expect(readBatches({ ...p, readPages: { o0: range(1, 7), o1: range(1, 26), o2: range(1, 62) } }, mats)).toBe(1);
+    expect(readBatches({ ...p, readPages: { o0: range(1, 7), o1: range(1, 26), o2: range(1, 62), o3: range(1, 24) } }, mats)).toBe(0);
+  });
+  it('저장 조각 세 개짜리 교재 + md 노트 → 4개', () => {
+    const mats = [mat('b', '교재.pdf', 'textbook', 522, { fileParts: [{ from: 1, through: 110 }, { from: 111, through: 230 }, { from: 231, through: 522 }] }), mat('n', '7장.md', 'slides', 1)];
+    expect(readBatches(assignShorts(emptyProcessed(), mats), mats)).toBe(4);
+  });
+});

@@ -1,0 +1,164 @@
+import { expect, test, type Page } from '@playwright/test';
+import { pickAllIfAsked, setFilter } from './filter';
+
+async function openSubject(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('wingwing:home-tour-v1', '1');
+    localStorage.setItem('wingwing:tour-v1', '1');
+  });
+  await page.addLocatorHandler(page.getByRole('dialog', { name: '사용법 안내' }), async (tour) => {
+    await tour.getByRole('button', { name: /건너뛰기|시작하기/ }).first().click();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '학습 시작' }).first().click();
+}
+
+const workbook = (page: Page) => page.getByRole('region', { name: '문제집', exact: true });
+
+/** 문제집을 켜면 개념과 양옆으로 열린다(2026-12-02) — 개념을 꺼 문제집만 본다 */
+const conceptOff = (page: Page) => page.getByRole('navigation', { name: '학습 도구' }).getByRole('button', { name: '개념', exact: true }).click();
+
+test('문제집 목차에서 장이나 단원을 고르면 목차가 닫히고 문제집은 유지된다', async ({ page }) => {
+  await openSubject(page);
+  const concept = page.locator('main[data-tour="read"]');
+  await expect(concept.locator('[data-group]').first()).toBeVisible();
+  const groupTitles = await concept.locator('[data-group]').allTextContents();
+  const unitTitles = await concept.locator('[data-unit] .ed-h2').allTextContents();
+  await page.getByRole('button', { name: '문제집', exact: true }).click();
+  await pickAllIfAsked(page);
+  await conceptOff(page);
+  const list = workbook(page);
+  // 문제가 없는 단원(과 그 장 · 절)은 빠지지만, 남은 제목은 개념과 같은 글 · 같은 순서다
+  const listGroups = await list.locator('[data-group]').allTextContents();
+  const listUnits = await list.locator('[data-unit] .ed-h2').allTextContents();
+  expect(listUnits.length).toBeGreaterThan(0);
+  expect(groupTitles.filter((t) => listGroups.includes(t))).toEqual(listGroups);
+  expect(unitTitles.filter((t) => listUnits.includes(t))).toEqual(listUnits);
+  await expect(list.locator('.wb-unit:not(:has(.wb-question))')).toHaveCount(0);
+  await expect(list.getByRole('button', { name: /문제 풀기/ })).toHaveCount(0);
+
+  const menu = page.getByRole('button', { name: '목차', exact: true });
+  for (const label of ['2장 Git 기초', '2.2.3 원격 저장소: push와 pull']) {
+    await menu.click();
+    await page.getByRole('navigation', { name: '목차', exact: true }).getByRole('button', { name: label, exact: true }).click();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('navigation', { name: '목차', exact: true })).toHaveCount(0);
+    await expect(list).toBeVisible();
+    await expect(list.getByRole('heading', { name: label, exact: true })).toBeInViewport();
+    await expect(concept).toBeHidden();
+  }
+});
+
+test('문제집에서 답을 고르고 관련 개념을 다녀온 뒤 기록을 확인한다', async ({ page }) => {
+  await openSubject(page);
+  await page.getByRole('button', { name: '문제집', exact: true }).click();
+  await pickAllIfAsked(page);
+  await conceptOff(page);
+  const first = workbook(page).locator('.wb-question').first();
+  const text = await first.locator('.solve-question').innerText();
+  const history = first.locator('.wb-rec > span');
+  const before = await history.count();
+  // 연습장은 답을 고르기 전에도 모든 문제에 있다
+  const cards = workbook(page).locator('.wb-question');
+  await expect(workbook(page).getByRole('textbox', { name: '내 메모' })).toHaveCount(await cards.count());
+  await first.getByRole('button', { name: 'O', exact: true }).click();
+  await expect(first.locator('.solve-choices .is-hit')).toHaveCount(1);
+  await expect(history).toHaveCount(before + 1);
+  const review = first.getByRole('button', { name: '관련 개념 보기' }).first();
+  await review.focus();
+  const scrollBefore = await workbook(page).evaluate((pane) => pane.scrollTop);
+  await review.press('Enter');
+  await expect(page.locator('main[data-tour="read"] .quiz-peek-item')).toBeInViewport();
+  await page.getByRole('button', { name: '문제집으로', exact: true }).click();
+  await expect(review).toBeFocused();
+  expect(await workbook(page).evaluate((pane) => pane.scrollTop)).toBeCloseTo(scrollBefore, 0);
+  await expect(first.getByRole('button', { name: '다시 답하기' })).toBeVisible();
+
+  await page.reload();
+  const start = page.getByRole('button', { name: '학습 시작' }).first();
+  const open = page.getByRole('button', { name: '문제집', exact: true });
+  await expect(start.or(open)).toBeVisible();
+  if (await start.isVisible()) await start.click();
+  await open.click();
+  const saved = workbook(page).locator('.wb-question').filter({ hasText: text }).first();
+  await expect(saved.locator('.wb-rec > span')).toHaveCount(before + 1);
+});
+
+test('연습장: 풀기 전에도 있고, 다시 답하면 쓰던 메모가 접혀 쌓이고, 한 장씩 지운다', async ({ page }) => {
+  await openSubject(page);
+  await page.getByRole('button', { name: '문제집', exact: true }).click();
+  await pickAllIfAsked(page);
+  await conceptOff(page);
+  const first = workbook(page).locator('.wb-question').first();
+  const pad = first.getByRole('textbox', { name: '내 메모' });
+  const past = first.locator('.solve-past li');
+  const toggle = first.getByRole('button', { name: /예전 메모/ });
+  for (const [i, text] of ['첫 풀이', '둘째 풀이'].entries()) {
+    await pad.fill(text);
+    await first.getByRole('button', { name: 'O', exact: true }).click();
+    await expect(past).toHaveCount(i); // 답을 고르면 예전 것이 저절로 펼쳐진다
+    await first.getByRole('button', { name: '다시 답하기' }).click();
+    await expect(pad).toHaveValue('');
+    await expect(toggle).toHaveText(`예전 메모 ${i + 1}`);
+    await expect(past).toHaveCount(0); // 풀기 전엔 접혀 있다
+  }
+  await toggle.click();
+  await expect(past.locator('p')).toHaveText(['둘째 풀이', '첫 풀이']);
+  await past.first().getByRole('button', { name: '이 메모 지우기' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '지우기', exact: true }).click();
+  await expect(past.locator('p')).toHaveText(['첫 풀이']);
+
+  await page.reload();
+  const start = page.getByRole('button', { name: '학습 시작' }).first();
+  const open = page.getByRole('button', { name: '문제집', exact: true });
+  await expect(start.or(open)).toBeVisible();
+  if (await start.isVisible()) await start.click();
+  await open.click();
+  await expect(toggle).toHaveText('예전 메모 1');
+  await expect(pad).toHaveValue('');
+});
+
+test('필터를 좁히면 문제가 없는 단원 상자는 그리지 않고, 목차에서 고르면 다음 보이는 단원으로 간다', async ({ page }) => {
+  await openSubject(page);
+  const concept = page.locator('main[data-tour="read"]');
+  await expect(concept.locator('[data-unit]').first()).toBeVisible();
+  const allUnits = (await concept.locator('[data-unit] .ed-h2').allTextContents()).map((t) => t.trim());
+  await page.getByRole('button', { name: '문제집', exact: true }).click();
+  await pickAllIfAsked(page);
+  await setFilter(page, { formats: [/^OX/] });
+  const list = workbook(page);
+  await expect(list.locator('.wb-question').first()).toBeVisible();
+  const boxes = list.locator('.wb-unit');
+  // 단원 상자 수 = 문제가 있는 단원 수, 그리고 몇 단원은 빠졌다
+  await expect(boxes).toHaveCount(await boxes.filter({ has: page.locator('.wb-question') }).count());
+  const shown = (await list.locator('[data-unit] .ed-h2').allTextContents()).map((t) => t.trim());
+  expect(shown.length).toBeGreaterThan(0);
+  expect(shown.length).toBeLessThan(allUnits.length);
+  // 빠진 단원을 목차에서 고르면 그 뒤 첫 보이는 단원으로 간다
+  // 맨 위에서 이미 보이지 않게, 뒤쪽에서 고른다
+  const hidden = allUnits.findLastIndex((t, i) => !shown.includes(t) && allUnits.slice(i + 1).some((n) => shown.includes(n)));
+  expect(hidden).toBeGreaterThan(-1);
+  const next = list.getByRole('heading', { name: allUnits.slice(hidden + 1).find((n) => shown.includes(n))!, exact: true });
+  await expect(next).not.toBeInViewport();
+  await page.getByRole('button', { name: '목차', exact: true }).click();
+  await page.getByRole('navigation', { name: '목차', exact: true }).getByRole('button', { name: allUnits[hidden]!, exact: true }).click();
+  await expect(next).toBeInViewport();
+});
+
+test('개념 · 문제집 · 목차 모두 시험 범위(목업 기말 = 1.1 · 2장 · 9장)로 고른 가지만 보여 준다', async ({ page }) => {
+  await openSubject(page);
+  // 목업의 1.2.1 단원은 기말 범위 밖 (문제도 있다)
+  const outside = { name: '1.2.1 기본 명령어: ls, cd, pwd', exact: true } as const;
+  const concept = page.locator('main[data-tour="read"]');
+  await expect(concept.locator('[data-unit]').first()).toBeVisible();
+  await expect(concept.getByRole('heading', outside)).toHaveCount(0);
+  await page.getByRole('button', { name: '문제집', exact: true }).click();
+  await pickAllIfAsked(page);
+  const list = workbook(page);
+  await expect(list.locator('.wb-question').first()).toBeVisible();
+  await expect(list.getByRole('heading', outside)).toHaveCount(0);
+  await page.getByRole('button', { name: '목차', exact: true }).click();
+  const toc = page.getByRole('navigation', { name: '목차', exact: true });
+  await expect(toc.getByRole('button').first()).toBeVisible();
+  await expect(toc.getByRole('button', outside)).toHaveCount(0);
+});

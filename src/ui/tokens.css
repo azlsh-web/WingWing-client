@@ -1,0 +1,305 @@
+/* 디자인 토큰. 색·간격은 여기 변수만 쓴다. */
+:root {
+  /* 글자 색 9색 ({red}글{/}) — 노션 색. 어두운 바탕용, 밝은 테마는 아래 data-tone='light'에서 */
+  --tc-gray: #9b9b9b; --tc-brown: #ba856f; --tc-orange: #c77d48; --tc-yellow: #ca9849; --tc-green: #529e72;
+  --tc-blue: #379ad3; --tc-purple: #9d68d3; --tc-pink: #d15796; --tc-red: #df5452;
+  --color-bg: #101010;
+  --color-surface: #191919;
+  --color-surface-2: #202020;
+  --color-text: #ededed;
+  --color-text-muted: #a3a3a3;
+  --color-border: #333333;
+  --color-border-strong: #666666;
+  --color-accent: #f5f5f5;
+  --color-accent-hover: #d4d4d4;
+  --color-accent-contrast: #101010;
+  --color-accent-soft: #2b2b2b;
+  /* 상태 색: 맞음=초록, 틀림=빨강, 별표·보기=노랑, 현재 선택=파랑. 색만으로 구분하지 않고 기호·문구도 함께 쓴다. */
+  --color-danger: #f87171;
+  --color-danger-soft: #3a1c1c;
+  --color-select: #60a5fa;
+  --color-select-soft: #172a45;
+  --color-star: #facc15;
+  /* 집중모드 치탁 말풍선: 어느 테마에서나 다크 슬레이트 + 노란 번개 */
+  --chitak-bg: #1e293b; --chitak-text: #f1f5f9; --chitak-bolt: #facc15; --chitak-bolt-ink: #1e293b;
+  --color-live: #f5f5f5;
+  --color-live-soft: #292929;
+  --color-live-pulse: rgb(245 245 245 / 0.3);
+  --color-ok: #4ade80;
+  --color-ok-soft: #14301f;
+  --color-warn: #fbbf24;
+  --color-warn-soft: #33290f;
+  --color-highlight: #444444;
+  --color-selection: rgb(255 255 255 / 0.2);
+  --color-backdrop: rgb(0 0 0 / 0.7);
+  --color-backdrop-soft: rgb(0 0 0 / 0.45);
+  /* 원본 자료는 흰 종이 바탕을 유지한다. */
+  --color-paper: #ffffff;
+  /* 저장된 형광펜 색의 의미를 유지하는 학습용 예외. */
+  --pen-yellow: rgba(255, 210, 60, 0.30);
+  --pen-green: rgba(80, 220, 130, 0.24);
+  --pen-blue: rgba(110, 160, 255, 0.28);
+  --pen-pink: rgba(255, 120, 180, 0.26);
+  --pen-yellow-line: #f2c94c;
+  --pen-green-line: #5fd38d;
+  --pen-blue-line: #7aa7ff;
+  --pen-pink-line: #ff7eb3;
+  /* 빛 펜(컨닝 중 개념 칸에 그으면 잠깐 빛나다 사라지는 선): 번짐 색 · 심 색 · 심 굵기(px) · 번짐 크기(px).
+     진짜 레이저처럼 새빨간 가는 선 — 어느 테마에서나 같은 빨강 (사용자 2026-11-27: 굵고 분홍빛이라 아쉽다) */
+  --light-pen: #ff0000;
+  --light-pen-core: #ff0000;
+  --light-pen-width: 2;
+  --light-pen-blur: 6;
+  /* 셀로판지 판(빈칸): 판 색마다 핵심어 글자 · 반투명 판 · 판 가장자리. 판 아래 핵심어는 색을 섞지 않고 숨긴다(Cello.tsx) — 학습용 예외 색.
+     어두운 바탕은 밝은 글자 + 옅은 판, 밝은 바탕은 아래 [data-tone='light'] */
+  --cello-red: #ff6b6b; --cello-red-film: rgb(255 80 80 / 0.26); --cello-red-edge: rgb(255 107 107 / 0.55);
+  --cello-green: #4ade80; --cello-green-film: rgb(60 210 120 / 0.22); --cello-green-edge: rgb(74 222 128 / 0.5);
+  --cello-blue: #6ea8ff; --cello-blue-film: rgb(80 140 255 / 0.26); --cello-blue-edge: rgb(110 168 255 / 0.55);
+  --cello-orange: #ffa94d; --cello-orange-film: rgb(255 160 60 / 0.24); --cello-orange-edge: rgb(255 169 77 / 0.55);
+  --cello-grip: rgb(255 255 255 / 0.6);
+  /* 터미널 기록(```console)은 수업 화면(Git Bash = mintty 기본 색)과 같은 색 — 실습을 보고 그대로 따라 하게 (학습용 예외) */
+  --term-bg: #000000;
+  --term-fg: #bfbfbf;
+  --term-0: #000000;
+  --term-1: #bf0000;
+  --term-2: #00bf00;
+  --term-3: #bfbf00;
+  --term-4: #0000bf;
+  --term-5: #bf00bf;
+  --term-6: #00bfbf;
+  --term-7: #bfbfbf;
+  --term-8: #404040;
+  --term-9: #ff4040;
+  --term-10: #40ff40;
+  --term-11: #ffff40;
+  --term-12: #6060ff;
+  --term-13: #ff40ff;
+  --term-14: #40ffff;
+  --term-15: #ffffff;
+  /* 본문 속 명령(`code`)은 눈에 띄게 — 터미널 명령 색과 맞춘다 */
+  --code-inline-fg: #ffd479;
+  --code-inline-bg: #2a2a2a;
+  --badge-warn-fg: var(--color-warn);
+  --postit-bg: #252525;
+  --postit-edge: #505050;
+  --postit-line: #bdbdbd;
+  --concept-border: 1.5px solid var(--color-border);
+  --concept-bg: var(--color-surface);
+
+  --space-half: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius: 8px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+  --shadow: 0 18px 60px rgb(0 0 0 / 0.5);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.2), 0 4px 14px rgb(0 0 0 / 0.15);
+  --shadow-note: 0 2px 6px rgb(0 0 0 / 0.2);
+  --shadow-floating: 0 6px 24px rgb(0 0 0 / 0.35);
+  /* 포스트잇 종이: 테마와 상관없이 진짜 포스트잇 색 (펜과 같은 4가지) + 잉크 */
+  --note-yellow: #fdf0a2; --note-green: #cdeec5; --note-blue: #cde2fb; --note-pink: #fbd2e2;
+  --note-ink: #2b2a26; --note-ink-muted: #5f5b52; --note-paper-ink: #ffffff;
+  /* 종이 위 글자 색: 종이는 테마와 상관없이 밝으니 늘 짙은 색으로 */
+  --note-tc-gray: #6b6963; --note-tc-brown: #8a5a3c; --note-tc-orange: #b4530a; --note-tc-yellow: #8a6400; --note-tc-green: #2c6e49;
+  --note-tc-blue: #1c628f; --note-tc-purple: #7448a0; --note-tc-pink: #a82e78; --note-tc-red: #c02626;
+  --note-strip: rgb(0 0 0 / 0.06); --note-fold: rgb(0 0 0 / 0.16);
+  --note-shadow: 0 1px 2px rgb(0 0 0 / 0.25), 0 8px 20px rgb(0 0 0 / 0.28);
+  --note-shadow-lift: 0 2px 4px rgb(0 0 0 / 0.25), 0 16px 32px rgb(0 0 0 / 0.32);
+  --note-shadow-flag: 0 1px 3px rgb(0 0 0 / 0.35);
+  --shadow-sheet: 0 -8px 28px rgb(0 0 0 / 0.35);
+  --shadow-tour: 0 0 0 9999px var(--color-backdrop);
+
+  --col1-width: 272px;
+  --rail-width: 56px; /* 학습 화면 왼쪽 버튼 줄 (PC) */
+  --col2-max: 760px;
+  --header-height: 56px;
+
+  --font-sans: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 22px;
+  /* 테마 바탕 장식(그라데이션)과 맨 위 띠 — 테마마다 위→아래로 분명히 변하는 그라데이션 + 색 번짐 (사용자 2026-11-26: 밤하늘처럼) */
+  --bg-deco: none;
+  --bg-stripe: none;
+  /* 양옆 패널·위 막대 바탕 — 테마에서는 반투명이라 뒤 풍경이 화면 한 장으로 이어져 보인다 */
+  --pane-bg: var(--color-surface-2);
+  --bar-bg: var(--color-surface);
+  color-scheme: dark;
+  accent-color: var(--color-accent);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+/* 홈 화면에 추가(웹 앱)로 열면 주소창이 없어 노치 · 상태 표시줄 밑까지 그려진다 — 위만 비운다(아래는 폰 아래 막대가 맡음). 브라우저에선 0 */
+#root { padding-top: env(safe-area-inset-top, 0px); }
+body { margin: 0; font: var(--text-md) / 1.65 var(--font-sans); color: var(--color-text); background-color: var(--color-bg); background-image: var(--bg-deco); background-attachment: fixed; -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--color-accent); }
+::selection { background: var(--color-selection); color: var(--color-text); }
+input::placeholder, textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+h1, h2, h3, h4 { letter-spacing: -0.02em; line-height: 1.3; }
+mark { background: var(--color-highlight); color: inherit; padding: 0 2px; border-radius: 3px; }
+.muted { color: var(--color-text-muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* 스크롤바: 마우스를 스크롤바 자리에 갖다 댈 때만 보인다(src/ui/scrollbars.ts가 data-scroll-show를 붙임).
+   자리는 그대로 두어 나타날 때 글이 밀리지 않는다. 터치 기기는 브라우저 기본. 화면마다 따로 꾸미지 않는다. */
+@media (hover: hover) and (pointer: fine) {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  [data-scroll-show] { scrollbar-color: var(--color-border-strong) transparent; }
+  @supports not (scrollbar-color: red blue) {
+    ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+    ::-webkit-scrollbar-thumb { background: transparent; border-radius: 5px; }
+    [data-scroll-show]::-webkit-scrollbar-thumb { background: var(--color-border-strong); }
+  }
+}
+
+/* ── 테마 (⚙️ 설정 맨 위, 2026-11-26) ──
+   다크는 위 :root 그대로. 나머지는 <html data-theme data-tone> 로 색 변수만 덮어쓴다(src/ui/themes.ts).
+   원본 종이(--color-paper)·터미널(--term-*)은 수업 화면과 같게 고정.
+   펜 4색은 이름(뜻)은 같고 테마마다 진하기만 조정 — 저장된 펜 색의 뜻이 테마를 바꿔도 같게.
+   형광펜(==글씨==, --color-highlight)은 펜 4색과 겹치지 않는 색으로. */
+[data-theme] {
+  --color-accent-hover: color-mix(in srgb, var(--color-accent) 82%, var(--color-bg));
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg));
+  --color-border-strong: color-mix(in srgb, var(--color-text) 40%, var(--color-bg));
+  --color-danger-soft: color-mix(in srgb, var(--color-danger) 14%, var(--color-bg));
+  --color-select-soft: color-mix(in srgb, var(--color-select) 15%, var(--color-bg));
+  --color-ok-soft: color-mix(in srgb, var(--color-ok) 14%, var(--color-bg));
+  --color-warn-soft: color-mix(in srgb, var(--color-warn) 14%, var(--color-bg));
+  --color-live: var(--color-accent);
+  --color-live-soft: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg));
+  --color-live-pulse: color-mix(in srgb, var(--color-accent) 30%, transparent);
+  --color-selection: color-mix(in srgb, var(--color-select) 25%, transparent);
+  --badge-warn-fg: var(--color-warn);
+  --postit-line: var(--color-text-muted);
+  /* 패널이 얼마나 비치나 — 0%: 테두리만 남기고 풍경이 화면 한 장으로 (사용자 2026-11-26 시안 C) */
+  --pane-mix: 0%;
+  --pane-bg: color-mix(in srgb, var(--color-surface-2) var(--pane-mix), transparent);
+  /* 1행(머리줄)은 늘 불투명 — 풍경은 그 아래 칸에만 비친다 (사용자 2026-11-26) */
+  --bar-bg: var(--color-surface);
+}
+[data-theme='dark'] {
+  --bg-deco: radial-gradient(ellipse at 85% 0%, rgb(110 90 200 / 0.28) 0, transparent 50%), radial-gradient(ellipse at 5% 100%, rgb(40 120 130 / 0.22) 0, transparent 50%), linear-gradient(180deg, #1b1e30 0, #121318 55%, #09090b 100%);
+  --color-accent-hover: #d4d4d4; --color-accent-soft: #2b2b2b; --color-border-strong: #666666;
+  --color-danger-soft: #3a1c1c; --color-select-soft: #172a45; --color-ok-soft: #14301f; --color-warn-soft: #33290f;
+  --color-live: #f5f5f5; --color-live-soft: #292929; --color-live-pulse: rgb(245 245 245 / 0.3);
+  --color-selection: rgb(255 255 255 / 0.2); --postit-line: #bdbdbd;
+}
+[data-tone='light'] {
+  color-scheme: light;
+  --tc-gray: #787774; --tc-brown: #9f6b53; --tc-orange: #d9730d; --tc-yellow: #cb912f; --tc-green: #448361;
+  --tc-blue: #337ea9; --tc-purple: #9065b0; --tc-pink: #c14c8a; --tc-red: #d44c47;
+  --color-backdrop: rgb(20 20 30 / 0.45);
+  --color-backdrop-soft: rgb(20 20 30 / 0.25);
+  --shadow: 0 18px 60px rgb(0 0 0 / 0.18);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.06);
+  --shadow-note: 0 2px 6px rgb(0 0 0 / 0.08);
+  --shadow-floating: 0 6px 24px rgb(0 0 0 / 0.14);
+  --shadow-sheet: 0 -8px 28px rgb(0 0 0 / 0.14);
+  --note-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 6px 16px rgb(0 0 0 / 0.14);
+  --note-shadow-lift: 0 2px 4px rgb(0 0 0 / 0.16), 0 14px 28px rgb(0 0 0 / 0.2);
+  --note-shadow-flag: 0 1px 2px rgb(0 0 0 / 0.22);
+  /* 셀로판지 판: 흰 바탕엔 진한 글자 + 조금 진한 판 */
+  --cello-red: #d92d33; --cello-red-film: rgb(229 72 77 / 0.24); --cello-red-edge: rgb(217 45 51 / 0.5);
+  --cello-green: #15994a; --cello-green-film: rgb(30 170 90 / 0.2); --cello-green-edge: rgb(21 153 74 / 0.45);
+  --cello-blue: #1f63d6; --cello-blue-film: rgb(40 110 230 / 0.2); --cello-blue-edge: rgb(31 99 214 / 0.45);
+  --cello-orange: #d96b00; --cello-orange-film: rgb(245 140 30 / 0.24); --cello-orange-edge: rgb(217 107 0 / 0.5);
+  --cello-grip: rgb(255 255 255 / 0.85);
+}
+[data-tone='dark'] { color-scheme: dark; }
+[data-theme='light'] {
+  --color-bg: #ffffff; --color-surface: #f6f6f6; --color-surface-2: #ececec;
+  --color-text: #171717; --color-text-muted: #5c5c5c; --color-border: #dedede;
+  --color-accent: #171717; --color-accent-contrast: #ffffff;
+  --color-ok: #15803d; --color-danger: #dc2626; --color-warn: #b45309; --color-star: #ca8a04; --color-select: #2563eb;
+  --color-highlight: #e5e5e5; --code-inline-fg: #b45309; --code-inline-bg: #f1f1f1;
+  --postit-bg: #f3f3f3; --postit-edge: #d0d0d0;
+  --pen-yellow: rgba(255,214,0,.45); --pen-yellow-line: #d9a800; --pen-green: rgba(52,199,89,.30); --pen-green-line: #22a04a;
+  --pen-blue: rgba(56,132,255,.24); --pen-blue-line: #2f6fe0; --pen-pink: rgba(255,64,150,.22); --pen-pink-line: #e0388a;
+  --bg-deco: radial-gradient(ellipse at 15% 0%, rgb(170 195 255 / 0.55) 0, transparent 50%), radial-gradient(ellipse at 95% 100%, rgb(255 205 225 / 0.5) 0, transparent 50%), linear-gradient(180deg, #dce6ff 0, #f3f5ff 45%, #fff4ee 100%);
+  --bg-stripe: none;
+}
+[data-theme='paper'] {
+  --color-bg: #fcf8ee; --color-surface: #f7f0df; --color-surface-2: #f1e7d0;
+  --color-text: #2e2820; --color-text-muted: #6a5f4d; --color-border: #e7dcc3;
+  --color-accent: #a4501f; --color-accent-contrast: #fffaf0;
+  --color-ok: #2f7d3a; --color-danger: #c0392b; --color-warn: #a8600a; --color-star: #c98a0b; --color-select: #2f62b0;
+  --color-highlight: #fbe9a6; --code-inline-fg: #9a4a14; --code-inline-bg: #f1e6cc;
+  --postit-bg: #fff6d4; --postit-edge: #e0cf9f;
+  --pen-yellow: rgba(255,214,0,.50); --pen-yellow-line: #c99a00; --pen-green: rgba(52,180,80,.30); --pen-green-line: #23913f;
+  --pen-blue: rgba(56,120,240,.24); --pen-blue-line: #2a62c8; --pen-pink: rgba(240,60,140,.22); --pen-pink-line: #cf2f7c;
+  --bg-deco: radial-gradient(ellipse at 8% 0%, rgb(255 244 210 / 0.9) 0, transparent 50%), radial-gradient(ellipse at 100% 100%, rgb(214 170 110 / 0.35) 0, transparent 50%), linear-gradient(180deg, #efd9ad 0, #faf0d9 45%, #e8d0a0 100%);
+  --bg-stripe: none;
+}
+[data-theme='spring'] {
+  --color-bg: #fff6fb; --color-surface: #ffeaf4; --color-surface-2: #ffdcec;
+  --color-text: #3d1630; --color-text-muted: #86476b; --color-border: #ffc6e1;
+  --color-accent: #d6246f; --color-accent-contrast: #ffffff;
+  --color-ok: #2f9e44; --color-danger: #d62828; --color-warn: #c76a00; --color-star: #f0a500; --color-select: #7c5cff;
+  --color-highlight: #ffe0cf; --code-inline-fg: #c2187a; --code-inline-bg: #ffe1f0;
+  --postit-bg: #fffbe0; --postit-edge: #ffc6e1;
+  --pen-yellow: rgba(255,214,0,.55); --pen-yellow-line: #d1a000; --pen-green: rgba(40,190,80,.32); --pen-green-line: #1f9a44;
+  --pen-blue: rgba(56,120,255,.26); --pen-blue-line: #2a5fe0; --pen-pink: rgba(220,20,110,.30); --pen-pink-line: #c0105e;
+  --bg-deco: radial-gradient(circle at 12% 0%, #ffc2df 0, transparent 45%), radial-gradient(circle at 95% 100%, #fff0a6 0, transparent 40%), radial-gradient(circle at 80% 20%, #e2d4ff 0, transparent 40%), linear-gradient(170deg, #ffd3e8 0, #fff2f8 45%, #e8e0ff 100%);
+  --bg-stripe: linear-gradient(90deg, #ff9cc7, #fff09a, #c9b8ff, #ff9cc7);
+}
+[data-theme='summer'] {
+  --color-bg: #eef7ff; --color-surface: #e0f0ff; --color-surface-2: #cfe7ff;
+  --color-text: #08243d; --color-text-muted: #3f6282; --color-border: #c4defa;
+  --color-accent: #0068d6; --color-accent-contrast: #ffffff;
+  --color-ok: #12855a; --color-danger: #e0453a; --color-warn: #d97a00; --color-star: #ffa800; --color-select: #3a4fd9;
+  --color-highlight: #d2f4ff; --code-inline-fg: #0062b8; --code-inline-bg: #d8ecff;
+  --postit-bg: #fff7cc; --postit-edge: #ffb000;
+  --pen-yellow: rgba(255,214,0,.60); --pen-yellow-line: #d19a00; --pen-green: rgba(30,190,90,.34); --pen-green-line: #14914a;
+  --pen-blue: rgba(20,60,220,.26); --pen-blue-line: #1838b8; --pen-pink: rgba(255,60,150,.28); --pen-pink-line: #dc2a82;
+  --bg-deco: radial-gradient(ellipse at 90% 8%, rgb(255 240 170 / 0.7) 0, transparent 40%), linear-gradient(180deg, #74baff 0, #b4dcff 35%, #e4f4ff 62%, #d8f2ff 100%);
+  --bg-stripe: linear-gradient(90deg, #0068d6 0, #38bdf8 55%, #ffd23d 85%, #ff9f1c 100%);
+}
+[data-theme='autumn'] {
+  --color-bg: #22120b; --color-surface: #2d1810; --color-surface-2: #3a1f12;
+  --color-text: #fdeedb; --color-text-muted: #d6b28a; --color-border: #5e331b;
+  --color-accent: #ff7a2f; --color-accent-contrast: #22120b;
+  --color-ok: #a8d36b; --color-danger: #ff5a4e; --color-warn: #ffb13d; --color-star: #ffc93d; --color-select: #ffb13d;
+  --color-highlight: #7a3414; --code-inline-fg: #ffd36b; --code-inline-bg: #3d2213;
+  --postit-bg: #3e2512; --postit-edge: #7a3414;
+  --pen-yellow: rgba(255,224,80,.36); --pen-yellow-line: #ffd84a; --pen-green: rgba(130,230,120,.30); --pen-green-line: #86e07a;
+  --pen-blue: rgba(110,170,255,.36); --pen-blue-line: #8ab6ff; --pen-pink: rgba(255,120,190,.34); --pen-pink-line: #ff8ac4;
+  --bg-deco: radial-gradient(ellipse at 85% 85%, rgb(255 120 40 / 0.4) 0, transparent 50%), radial-gradient(ellipse at 0% 0%, rgb(150 50 20 / 0.35) 0, transparent 45%), linear-gradient(180deg, #4b1f0d 0, #2a130a 50%, #3d1b0b 100%);
+  --bg-stripe: linear-gradient(90deg, #e5382b, #ff7a2f, #ffc93d, #a0522d);
+}
+[data-theme='winter'] {
+  --color-bg: #ffffff; --color-surface: #f3f8fb; --color-surface-2: #e7f0f6;
+  --color-text: #13262a; --color-text-muted: #52707a; --color-border: #dbe8ef;
+  --color-accent: #155e3f; --color-accent-contrast: #ffffff;
+  --color-ok: #1f7f4c; --color-danger: #c8102e; --color-warn: #a8600a; --color-star: #d4a017; --color-select: #c8102e;
+  --color-highlight: #d8eefb; --code-inline-fg: #c8102e; --code-inline-bg: #f0f5f8;
+  --postit-bg: #fff4f4; --postit-edge: #c8102e;
+  --pen-yellow: rgba(255,214,0,.48); --pen-yellow-line: #d4a017; --pen-green: rgba(30,170,80,.30); --pen-green-line: #1f8f45;
+  --pen-blue: rgba(56,132,255,.24); --pen-blue-line: #2f6fe0; --pen-pink: rgba(255,64,150,.24); --pen-pink-line: #d92f7f;
+  --bg-deco: radial-gradient(ellipse at 50% 0%, rgb(180 215 245 / 0.7) 0, transparent 55%), radial-gradient(ellipse at 0% 100%, #d6ecfa 0, transparent 35%), radial-gradient(ellipse at 100% 100%, #d6ecfa 0, transparent 35%), linear-gradient(180deg, #c6e1f6 0, #eaf5fd 45%, #ffffff 100%);
+  --bg-stripe: repeating-linear-gradient(135deg, #c8102e 0 7px, #ffffff 7px 14px, #155e3f 14px 21px, #ffffff 21px 28px);
+}
+[data-theme='night'] {
+  --color-bg: #0b1026; --color-surface: #121a38; --color-surface-2: #19234a;
+  --color-text: #e9ecff; --color-text-muted: #a3abd6; --color-border: #26315e;
+  --color-accent: #ffd86b; --color-accent-contrast: #0b1026;
+  --color-ok: #6ee7b7; --color-danger: #ff8fa3; --color-warn: #ffc66b; --color-star: #ffd86b; --color-select: #8ab4ff;
+  --color-highlight: #2d3a72; --code-inline-fg: #ffe08a; --code-inline-bg: #1a2348;
+  --postit-bg: #161f42; --postit-edge: #3a4a8a;
+  --pen-yellow: rgba(255,220,90,.34); --pen-yellow-line: #ffd84a; --pen-green: rgba(100,230,160,.28); --pen-green-line: #6ee7b7;
+  --pen-blue: rgba(120,170,255,.36); --pen-blue-line: #8ab4ff; --pen-pink: rgba(255,130,200,.32); --pen-pink-line: #ff8ac8;
+  --bg-deco: radial-gradient(ellipse at 20% 0%, rgb(80 220 170 / 0.2) 0, transparent 40%), radial-gradient(ellipse at 80% 0%, rgb(150 110 255 / 0.22) 0, transparent 45%), linear-gradient(180deg, #161d4a 0, #0b1026 60%, #060918 100%);
+  --bg-stripe: none;
+}
+/* 맨 위 띠 (겨울 캔디케인·여름 햇살 등) — 화면 맨 위 3px, 클릭은 지나간다 */
+body::before { content: ''; position: fixed; inset: 0 0 auto 0; height: 3px; background: var(--bg-stripe); z-index: 50; pointer-events: none; }

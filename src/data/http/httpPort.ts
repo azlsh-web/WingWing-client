@@ -1,0 +1,309 @@
+/**
+ * DataPort의 Express API 구현 (src/services/api.ts의 subjectAPI·adminAPI). 업무 데이터는 모두 Express API(server/)로 간다 —
+ * 브라우저는 로그인과 파일 올리기(서버가 준 서명 업로드 URL)만 Supabase에 직접.
+ * - 열람(과목 목록·스냅숏·그림/원본 주소)과 자기 기록(풀이·메모·펜)
+ * - 관리자 쓰기(기능별 엔드포인트). 행 ↔ 타입은 rows.ts, 스냅숏은 snapshot.ts
+ */
+import type { UserType } from '../../types/auth';
+import type {
+  PresenceWhere,
+  QuizReport,
+  QuizRequest,
+  UserNote,
+  AIApplyJob,
+  Asset,
+  BlockRevision,
+  ClassEvent,
+  ContentBlock,
+  Exam,
+  Id,
+  LectureSession,
+  Material,
+  QuizAttempt,
+  QuizMemo,
+  QuizUserState,
+  Subject,
+  TextEdit,
+  TextEditVersion,
+  TextMark,
+} from '../../types/schema';
+import { ApiError, adminAPI, subjectAPI } from '../../services/api';
+import type { DataPort } from '../port';
+import { MAX_ORIGINAL, calendarFromRaw, snapshotFromRaw } from './snapshot';
+import { fromRow, fromRows, toRow } from './rows';
+import { checkUpload } from '../../core/uploadPolicy';
+import { shrinkImage } from './shrinkImage';
+import { resumeAPI } from './resumeApi';
+
+const URL_TTL_MS = 55 * 60 * 1000; // 서버 서명 URL은 1시간 → 조금 일찍 새로 받는다
+
+export const READ_ONLY_MESSAGE = '열람 계정은 내용을 고칠 수 없어요. 풀이·펜 표시만 저장돼요.';
+
+/** 서명 업로드 URL의 토큰으로 Storage에 직접 올린다 (큰 원본이 서버를 거치지 않게) */
+/** contentType은 checkUpload가 정한 값 — Storage 버킷이 이 형식만 받는다 */
+export type Uploader = (path: string, token: string, blob: Blob, contentType: string) => Promise<void>;
+
+export function createHttpPort(opts: { userId: () => Promise<Id>; role?: () => UserType | null; upload: Uploader; subjects?: typeof subjectAPI; admin?: typeof adminAPI; resume?: typeof resumeAPI }): DataPort {
+  const { userId, role, upload, subjects: S = subjectAPI, admin: A = adminAPI, resume: R = resumeAPI } = opts;
+  const urlCache = new Map<string, { url: string; at: number }>();
+
+  async function signed(subjectId: Id, path: string, download?: string): Promise<string> {
+    const key = `${path}|${download ?? ''}`;
+    const hit = urlCache.get(key);
+    if (hit && Date.now() - hit.at < URL_TTL_MS) return hit.url;
+    const url = download ? await S.signedUrl(subjectId, path, download).catch(() => '') : await batched(subjectId, path);
+    if (url) urlCache.set(key, { url, at: Date.now() });
+    return url;
+  }
+
+  // 그림 URL은 잠깐 모아 한 번에 받는다 — 과목을 열면 그림마다(수십 장) 서버를 부르던 것을 요청 하나로 (2026-12-01)
+  const waiting = new Map<Id, Map<string, ((url: string) => void)[]>>();
+  function batched(subjectId: Id, path: string): Promise<string> {
+    return new Promise((resolve) => {
+      let paths = waiting.get(subjectId);
+      if (!paths) {
+        paths = new Map();
+        waiting.set(subjectId, paths);
+        setTimeout(() => void flush(subjectId), 15);
+      }
+      paths.set(path, [...(paths.get(path) ?? []), resolve]);
+    });
+  }
+  async function flush(subjectId: Id) {
+    const paths = waiting.get(subjectId)!;
+    waiting.delete(subjectId);
+    const list = [...paths.keys()];
+    let urls: Record<string, string> = {};
+    for (let i = 0; i < list.length; i += 300) {
+      const part = list.slice(i, i + 300);
+      try {
+        urls = { ...urls, ...(await S.signedUrls(subjectId, part)) };
+      } catch {
+        // 서버가 아직 옛 버전(배포 중)이면 한 장씩
+        const one = await Promise.all(part.map(async (p) => [p, await S.signedUrl(subjectId, p).catch(() => '')] as const));
+        urls = { ...urls, ...Object.fromEntries(one) };
+      }
+    }
+    for (const [p, done] of paths) for (const d of done) d(urls[p] ?? '');
+  }
+  const forget = (path: string) => {
+    for (const k of urlCache.keys()) if (k.startsWith(`${path}|`)) urlCache.delete(k);
+  };
+
+  /** 빈 값으로 지우는 것도 반영되게 undefined 대신 null */
+  const withNulls = (obj: object) => Object.fromEntries(Object.entries(toRow(obj)).map(([k, v]) => [k, v ?? null]));
+
+  // 접속 상태: 보는 곳이 바뀌면 바로(15초에 한 번까지), 화면이 열려 있는 동안 1분마다
+  let where: PresenceWhere | null = null;
+  let lastSent = 0;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const send = (force = false) => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (!force && Date.now() - lastSent < 15_000) return;
+    lastSent = Date.now();
+    void S.presence(where).catch(() => {});
+  };
+  function reportPresence(w: PresenceWhere | null) {
+    const changed = JSON.stringify(w) !== JSON.stringify(where);
+    where = w;
+    if (changed) send(true);
+    if (!timer && typeof window !== 'undefined') {
+      timer = setInterval(() => send(true), 60_000);
+      document.addEventListener('visibilitychange', () => send());
+    }
+  }
+
+  // ── 열람 · 자기 기록 (승인된 사람 누구나)
+  const reader: Pick<DataPort, 'currentUserId' | 'listSubjects' | 'getSnapshot' | 'listSubjectCalendars' | 'getAssetUrl' | 'getMaterialFileUrl' | 'listMarks' | 'addMark' | 'deleteMarks' | 'listTextEdits' | 'saveTextEdit' | 'deleteTextEdit' | 'listTextEditVersions' | 'listNotes' | 'addNote' | 'updateNote' | 'deleteNote' | 'uploadNoteImage' | 'getNoteImageUrl' | 'addMyQuizzes' | 'setMyQuizShare' | 'retireMyQuiz' | 'reportQuiz' | 'addAttempt' | 'saveQuizUserState' | 'saveQuizMemo' | 'deleteQuizMemo' | 'reportPresence' | 'listQuizResume' | 'saveQuizResume'> = {
+    reportPresence,
+    currentUserId: userId,
+    listSubjects: async () => fromRows<Subject>(await S.listSubjects()),
+    getSnapshot: async (subjectId) => snapshotFromRaw(await S.getSnapshot(subjectId)),
+    async listSubjectCalendars() {
+      try {
+        return (await S.calendars()).map(calendarFromRaw);
+      } catch (e) {
+        // 서버(Render)가 화면(Vercel)보다 늦게 배포되는 몇 분 동안은 새 주소가 없다 → 예전처럼 과목마다 전체를 받는다
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+        const subjects = fromRows<Subject>(await S.listSubjects());
+        return Promise.all(subjects.map(async (x) => {
+          const { subject, exams, lectures, classEvents } = snapshotFromRaw(await S.getSnapshot(x.id));
+          return { subject, exams, lectures, classEvents };
+        }));
+      }
+    },
+    async getAssetUrl(asset: Asset) {
+      if (!asset.storagePath) return '';
+      if (asset.storagePath.startsWith('data:')) return asset.storagePath;
+      return signed(asset.subjectId, asset.storagePath);
+    },
+    async getMaterialFileUrl(material, part = 0) {
+      if (!material.storagePath) return '';
+      const path = material.fileParts?.length ? `${material.storagePath}.${part + 1}` : material.storagePath;
+      return signed(material.subjectId, path, material.name);
+    },
+    listMarks: async (subjectId) => fromRows<TextMark>(await S.listMarks(subjectId)),
+    // 내 포스트잇: 열람자도 쓴다(서버 requireApproved, user_id는 서버가 정한다)
+    listTextEdits: async (subjectId) => fromRows<TextEdit>(await S.listTextEdits(subjectId)),
+    saveTextEdit: async (subjectId, target, text) => fromRow<TextEdit>(await S.saveTextEdit(subjectId, { ...toRow(target), text })),
+    deleteTextEdit: (subjectId, target) => S.deleteTextEdit(subjectId, toRow(target)),
+    listTextEditVersions: async (subjectId, target) => fromRows<TextEditVersion>(await S.listTextEditVersions(subjectId, target)),
+    listNotes: async (subjectId) => fromRows<UserNote>(await S.listNotes(subjectId)),
+    addNote: async ({ subjectId, nodeId, markdown, anchor, mediaPaths, color, place }) => fromRow<UserNote>(await S.createNote(subjectId, { node_id: nodeId, markdown, ...(mediaPaths?.length && { media_paths: mediaPaths }), ...(color && { color }), ...(place && { place }), ...(anchor && { block_id: anchor.blockId, quote: anchor.quote, occurrence: anchor.occurrence }) })),
+    updateNote: async (id, { markdown, mediaPaths, color, place }) => fromRow<UserNote>(await S.updateNote(id, { ...(markdown !== undefined && { markdown }), ...(mediaPaths && { media_paths: mediaPaths }), ...(color && { color }), ...(place && { place }) })),
+    // 포스트잇 그림: 서버가 정한 내 폴더 경로로 바로 올린다 (과목 그림 assets와 따로)
+    async uploadNoteImage(subjectId, original) {
+      checkUpload(original, 'image');
+      const blob = await shrinkImage(original);
+      const type = checkUpload(blob, 'image');
+      const spot = await S.noteUploadUrl(subjectId);
+      await upload(spot.path, spot.token, blob, type);
+      return spot.path;
+    },
+    getNoteImageUrl: (subjectId, path) => signed(subjectId, path),
+    deleteNote: async (id) => { await S.deleteNote(id); },
+    // 내 문제: 열람자도 (서버가 만든 사람·과목을 확인)
+    addMyQuizzes: async (subjectId, quizzes) => (await S.addMyQuizzes(subjectId, quizzes.map((q) => ({ ...toRow(q), answer_index: q.answerIndex })))).ids,
+    setMyQuizShare: (quizId, share) => S.setMyQuizShare(quizId, share),
+    retireMyQuiz: (quizId) => S.retireMyQuiz(quizId),
+    reportQuiz: (quizId, message) => S.reportQuiz(quizId, message),
+    addMark: async (input) => fromRow<TextMark>(await S.addMark(input.subjectId, toRow(input))),
+    deleteMarks: async (ids) => {
+      if (ids.length) await S.deleteMarks(ids);
+    },
+    addAttempt: async (input) => fromRow<QuizAttempt>(await S.addAttempt(toRow(input))),
+    saveQuizUserState: async ({ quizId, ...rest }) => fromRow<QuizUserState>(await S.saveQuizState(quizId, toRow(rest))),
+    saveQuizMemo: async ({ id, quizId, text }) => fromRow<QuizMemo>(await S.saveQuizMemo(id, { quiz_id: quizId, text })),
+    deleteQuizMemo: async (id) => { await S.deleteQuizMemo(id); },
+    // ▶ 이어서: 열람자도 (내 것만 — 서버가 user_id를 정한다)
+    listQuizResume: (subjectId) => R.list(subjectId),
+    saveQuizResume: (subjectId, format, patch) => R.save(subjectId, format, patch),
+  };
+
+  // ── 관리자 쓰기: 기능별 엔드포인트. 같은 동작을 mock 포트도 한다
+  const writer: Omit<DataPort, keyof typeof reader> = {
+    async createSubject({ exams = [], ...rest }) {
+      return fromRow<Subject>(await A.createSubject({ ...toRow(rest), exams: exams.map(toRow) }));
+    },
+    async updateSubject(id, patch) {
+      return fromRow<Subject>(await A.updateSubject(id, withNulls(patch)));
+    },
+    deleteSubject: (id) => A.deleteSubject(id),
+    reorderSubjects: (ids) => A.reorderSubjects(ids),
+    async saveExam(exam) {
+      return fromRow<Exam>(await A.saveExam(exam.subjectId, toRow(exam)));
+    },
+    deleteExam: (id) => A.deleteExam(id),
+    async saveClassEvent(input) {
+      return fromRow<ClassEvent>(await A.saveClassEvent(input.subjectId, withNulls(input)));
+    },
+    deleteClassEvent: (id) => A.deleteClassEvent(id),
+
+    renameNode: (id, label) => A.renameNode(id, label),
+    reorderNodes: (subjectId, parentId, ids) => A.reorderNodes(subjectId, parentId, ids),
+    deleteNode: (id) => A.deleteNode(id),
+    async saveRevision({ blockId, draft, source, baseRevisionId }) {
+      return fromRow<BlockRevision>(await A.saveRevision(blockId, { markdown: draft.markdown, media_keys: draft.mediaKeys, source, base_revision_id: baseRevisionId }));
+    },
+    async listRevisions(blockId) {
+      return fromRows<BlockRevision>(await A.listRevisions(blockId));
+    },
+    async createPostit(nodeId, draft) {
+      return fromRow<ContentBlock>(await A.createPostit(nodeId, { markdown: draft.markdown, media_keys: draft.mediaKeys }));
+    },
+    deleteBlock: (id) => A.deleteBlock(id),
+
+    async createMaterial({ file, parts, ...input }) {
+      // 큰 원본은 쪽 범위 조각(.1 .2 …), 너무 크면 원본 없이 글자만 — supabase 포트와 같은 규칙
+      const blobs = parts?.length ? parts.map((p) => p.blob) : file && file.size <= MAX_ORIGINAL ? [file] : [];
+      const types = blobs.map((b) => checkUpload(b, 'material', input.name)); // 올리기 전에 (서버도 다시 본다)
+      const { id, uploads } = await A.materialUploadUrls(input.subjectId, parts?.length ?? 0);
+      const done: string[] = [];
+      try {
+        if (blobs.length) {
+          for (const [i, u] of uploads.entries()) {
+            await upload(u.path, u.token, blobs[i]!, types[i]!);
+            done.push(u.path);
+          }
+        }
+        const pages = input.pages ?? [];
+        const row = toRow({
+          ...input, id, pages, pageChars: pages.map((p) => p.text.length), hasFile: blobs.length > 0,
+          fileParts: parts?.length ? parts.map(({ from, through }) => ({ from, through })) : undefined,
+        });
+        return fromRow<Material>(await A.createMaterial(input.subjectId, row));
+      } catch (e) {
+        await A.removeFiles(input.subjectId, done).catch(() => {});
+        throw e;
+      }
+    },
+    getMaterialPages: (id, from = 1, to) => A.materialPages(id, from, to),
+    deleteMaterial: (id) => A.deleteMaterial(id),
+
+    async uploadAsset({ blob: original, subjectId, key, caption }) {
+      checkUpload(original, 'image');
+      const blob = await shrinkImage(original);
+      const type = checkUpload(blob, 'image');
+      const spot = await A.assetUploadUrl(subjectId);
+      await upload(spot.path, spot.token, blob, type);
+      return fromRow<Asset>(await A.createAsset(subjectId, { id: spot.id, key, caption })); // 행을 못 넣으면 서버가 파일을 치운다
+    },
+    async fillAsset(asset, original) {
+      checkUpload(original, 'image');
+      const blob = await shrinkImage(original);
+      const type = checkUpload(blob, 'image');
+      const spot = await A.assetFillUrl(asset.id);
+      await upload(spot.path, spot.token, blob, type);
+      forget(spot.path);
+      return fromRow<Asset>(await A.assetFilled(asset.id));
+    },
+
+    retireQuiz: (id) => A.retireQuiz(id),
+    listQuizRequests: async () => fromRows<QuizRequest>(await A.listQuizRequests()),
+    reviewQuiz: (id, approve) => A.reviewQuiz(id, approve),
+    listQuizReports: async () => fromRows<QuizReport>(await A.listQuizReports()),
+    resolveQuizReport: (id, action) => A.resolveQuizReport(id, action),
+
+    async saveLectureSession(input) {
+      return fromRow<LectureSession>(await A.saveLecture(input.subjectId, toRow(input)));
+    },
+    deleteLectureSession: (id) => A.deleteLecture(id),
+
+    async applyPlan(plan) {
+      // 인자 모양은 supabase 포트와 같다. 서버는 과목만 확인하고 그대로 apply_plan에 넘긴다
+      const p = {
+        job: toRow(plan.job),
+        nodes: plan.nodes.map(toRow),
+        summary_updates: plan.summaryUpdates.map(toRow),
+        blocks: plan.blocks.map(toRow),
+        revisions: plan.revisions.map(toRow),
+        block_pointers: plan.blockPointers.map(toRow),
+        quizzes: plan.quizzes.map(toRow),
+        slots: plan.slots ?? [],
+        retire_quiz_ids: plan.retireQuizIds ?? [],
+        lecture_applied_id: plan.lectureAppliedId ?? null,
+        applied_material_ids: plan.appliedMaterialIds ?? [],
+        applied_lecture_ids: plan.appliedLectureIds ?? [],
+        material_progress: plan.materialProgress ?? [],
+      };
+      return fromRow<AIApplyJob>(await A.applyPlan(plan.job.subjectId, p));
+    },
+    undoApplyJob: (jobId) => A.undoApplyJob(jobId), // 그림 파일은 서버가 지운다
+    getWorkbench: (subjectId) => A.getWorkbench(subjectId),
+    saveWorkbench: (subjectId, data, base) => A.saveWorkbench(subjectId, { data, base }),
+    updateMaterial: (id, patch) => A.updateMaterial(id, toRow(patch)),
+    async listApplyJobs(subjectId) {
+      return fromRows<AIApplyJob>(await A.listApplyJobs(subjectId));
+    },
+  };
+
+  // role을 넘기면 열람자는 서버에 보내기 전에 막는다 (넘기지 않으면 서버의 requireAdmin 403에 맡긴다)
+  const guarded = Object.fromEntries(
+    Object.entries(writer).map(([k, fn]) => [
+      k,
+      (...args: unknown[]) => (!role || role() === 'admin' ? (fn as (...a: unknown[]) => Promise<unknown>)(...args) : Promise.reject(new Error(READ_ONLY_MESSAGE))),
+    ]),
+  ) as typeof writer;
+
+  return { ...guarded, ...reader };
+}
